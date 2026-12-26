@@ -20,11 +20,12 @@ export const createLatestReminder = (
   { locale, location }: { locale: Locale; location: UserLocation | null },
   now = new Date()
 ): string => {
+  const platform = typeof window !== 'undefined' && window.AndroidBridge ? 'Android' : 'Web'
   return [
     formatDate(now),
     new Intl.DateTimeFormat(locale, { weekday: 'long' }).format(now),
     locationName(location, locale),
-    'Web',
+    platform,
     translate('latestReminderLanguage'),
   ].join(',')
 }

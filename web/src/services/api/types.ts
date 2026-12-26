@@ -14,21 +14,27 @@ export type ChatModel = string
 
 /** DeepSeek V4 系列模型（deepseek-flash / deepseek-v4-pro）单对话上下文窗口上限（输入 + 输出共享） */
 export const DEFAULT_CONTEXT_WINDOW = 1_000_000
+/** DeepSeek V3 / chat / reasoner 等标准模型上下文窗口上限 */
+export const STANDARD_CONTEXT_WINDOW = 128_000
 
 /** 根据模型返回对应上下文窗口上限（tokens） */
 export const getModelContextWindow = (model: ChatModel | null | undefined): number => {
-  if (!model) {
+  if (!model || !model.trim()) {
     return DEFAULT_CONTEXT_WINDOW
   }
-  const normalized = model.toLowerCase()
-  if (
-    normalized === 'deepseek-flash' ||
-    normalized === 'deepseek-v4-pro' ||
-    normalized.includes('v4')
-  ) {
+  const normalized = model.trim().toLowerCase()
+  if (normalized.includes('v4') || normalized.includes('flash')) {
     return 1_000_000
   }
-  return DEFAULT_CONTEXT_WINDOW
+  if (
+    normalized.includes('deepseek-chat') ||
+    normalized.includes('deepseek-reasoner') ||
+    normalized.includes('v3') ||
+    normalized.includes('r1')
+  ) {
+    return STANDARD_CONTEXT_WINDOW
+  }
+  return STANDARD_CONTEXT_WINDOW
 }
 
 export type BalanceInfo = {
@@ -284,6 +290,14 @@ export type FileObject = {
   created_at: string
   filename: string
   mime_type: string
+}
+
+/** GET /anthropic/v1/files 的分页响应 */
+export type FileListResponse = {
+  data: FileObject[]
+  has_more?: boolean
+  first_id?: string | null
+  last_id?: string | null
 }
 
 /** 非 2xx 响应体；流中出现只含 error 的无名 data 帧时同样按此解析 */

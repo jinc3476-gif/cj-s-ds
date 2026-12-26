@@ -5,6 +5,7 @@ import type {
   ApiErrorBody,
   BalanceInfo,
   CreateMessageRequest,
+  FileListResponse,
   FileObject,
   FilePurpose,
   MessageStreamEvent,
@@ -199,6 +200,66 @@ export const uploadFile = async (
     signal,
   })
   return (await response.json()) as FileObject
+}
+
+/** GET /anthropic/v1/files 查询当前 API 账号云端已上传的文件列表 */
+export const listFiles = async (
+  apiKey: string,
+  options?: { limit?: number; afterId?: string },
+  signal?: AbortSignal
+): Promise<FileListResponse> => {
+  const params = new URLSearchParams()
+  if (options?.limit !== undefined && Number.isFinite(options.limit) && options.limit > 0) {
+    params.set('limit', String(Math.floor(options.limit)))
+  }
+  if (options?.afterId) {
+    params.set('after_id', options.afterId)
+  }
+  const query = params.toString()
+  const response = await request(`${ANTHROPIC_BASE_URL}/files${query ? `?${query}` : ''}`, {
+    method: 'GET',
+    headers: {
+      ...anthropicHeaders(apiKey, true),
+      Accept: 'application/json',
+    },
+    signal,
+  })
+  const raw: unknown = await response.json().catch(() => null)
+  if (typeof raw !== 'object' || raw === null) {
+    throw new ApiError('protocol', 'Invalid file list response')
+  }
+  const record = raw as Record<string, unknown>
+  const items = Array.isArray(record.data)
+    ? record.data.flatMap((entry): FileObject[] => {
+        if (typeof entry !== 'object' || entry === null) {
+          return []
+        }
+        const item = entry as Record<string, unknown>
+        if (typeof item.id !== 'string' || typeof item.filename !== 'string') {
+          return []
+        }
+        return [
+          {
+            id: item.id,
+            type: 'file',
+            size_bytes: typeof item.size_bytes === 'number' ? item.size_bytes : 0,
+            created_at: typeof item.created_at === 'string' ? item.created_at : '',
+            filename: item.filename,
+            mime_type: typeof item.mime_type === 'string' ? item.mime_type : '',
+          },
+        ]
+      })
+    : []
+  return {
+    data: items,
+    ...(typeof record.has_more === 'boolean' ? { has_more: record.has_more } : {}),
+    ...(typeof record.first_id === 'string' || record.first_id === null
+      ? { first_id: record.first_id }
+      : {}),
+    ...(typeof record.last_id === 'string' || record.last_id === null
+      ? { last_id: record.last_id }
+      : {}),
+  }
 }
 
 /** DELETE /anthropic/v1/files/{file_id} */

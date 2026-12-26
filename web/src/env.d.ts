@@ -21,6 +21,19 @@ interface Window {
     stopNativeRecording?(id: string): void
     cancelNativeRecording?(id: string): void
     syncTheme?(preference: string, dark: boolean): void
+    setActiveStreams?(count: number, sessionTitle: string): void
+    setReadAloudActive?(active: boolean): void
+    notifyReplyComplete?(sessionId: string, title: string, preview: string): void
+    hapticFeedback?(kind: 'light' | 'medium' | 'heavy' | 'confirm' | 'reject'): void
+    exportBegin?(id: string, name: string, mimeType: string): boolean
+    exportChunk?(id: string, base64Chunk: string): boolean
+    exportFinish?(id: string, action: 'save' | 'gallery' | 'open' | 'pdf_init'): void
+    exportCancel?(id: string): void
+    renderPdfPage?(id: string, pageIndex: number, maxWidth: number): void
+    closePdf?(id: string): void
+    printCurrentChat?(title: string): void
+    setNextFilePickerMode?(mode: 'camera' | 'gallery' | 'file'): void
+    getClipboardImage?(): string
   }
   handleAndroidBack?: () => boolean
 }

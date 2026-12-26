@@ -24,14 +24,32 @@ export const useReadAloud = create<ReadAloudState>(() => ({ messageId: null, sta
 const START_DELAY = 0.1
 
 let current: { controller: AbortController; context: AudioContext } | null = null
+let nativeReadAloudActive = false
+
+const syncNativeReadAloud = (active: boolean) => {
+  if (active === nativeReadAloudActive) {
+    return
+  }
+  nativeReadAloudActive = active
+  if (typeof window === 'undefined') {
+    return
+  }
+  try {
+    window.AndroidBridge?.setReadAloudActive?.(active)
+  } catch {
+    // 忽略原生保活桥接异常
+  }
+}
 
 const finish = (controller: AbortController) => {
   if (current?.controller !== controller) {
     return
   }
-  void current.context.close()
+  const { context } = current
   current = null
   useReadAloud.setState({ messageId: null, status: 'idle' })
+  syncNativeReadAloud(false)
+  void context.close().catch(() => {})
 }
 
 /** 停止当前朗读（发送、停止生成、切换会话等场景调用） */
@@ -91,6 +109,7 @@ export const toggleReadAloud = (
   const context = new AudioContext({ sampleRate: TTS_SAMPLE_RATE })
   current = { controller, context }
   useReadAloud.setState({ messageId, status: 'loading' })
+  syncNativeReadAloud(true)
   // 音色在开始朗读时读取，设置中切换后下一次朗读生效
   const { apiKey, ttsVoice } = useSettings.getState()
 

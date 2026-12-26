@@ -39,9 +39,16 @@
   background:
     radial-gradient(circle at 50% 48%, rgba(78, 103, 237, 0.08), transparent 58%),
     var(--dsw-alias-bg-base, #ffffff);
-  clip-path: circle(150% at 50% 50%);
-  animation: splashReveal 760ms 250ms cubic-bezier(0.65, 0, 0.35, 1) forwards;
+  opacity: 1;
+  transition:
+    opacity 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
   pointer-events: none;
+}
+
+.splash[data-exiting='true'] {
+  opacity: 0;
+  transform: scale(1.03);
 }
 
 .splash[data-theme='dark'] {
@@ -54,7 +61,7 @@
   width: 88px;
   height: 88px;
   filter: drop-shadow(0 8px 24px rgba(78, 103, 237, 0.14));
-  animation: splashMark 650ms ease-out both;
+  animation: splashMark 220ms ease-out both;
 }
 
 .splash[data-theme='dark'] svg {
@@ -64,22 +71,11 @@
 @keyframes splashMark {
   from {
     opacity: 0;
-    transform: scale(0.72);
-  }
-  65% {
-    opacity: 1;
-    transform: scale(1.06);
+    transform: scale(0.84);
   }
   to {
     opacity: 1;
     transform: scale(1);
-  }
-}
-
-@keyframes splashReveal {
-  to {
-    clip-path: circle(0 at 50% 50%);
-    visibility: hidden;
   }
 }
 
@@ -159,7 +155,9 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .splash,
+  .splash {
+    transition-duration: 1ms;
+  }
   .splash svg {
     animation-duration: 1ms;
     animation-delay: 0ms;

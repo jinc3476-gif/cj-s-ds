@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { translate } from '../../i18n/index.js'
 import { createId } from '../../utils/id.js'
 import { ApiError, streamMessage } from '../api/client.js'
 import { DEFAULT_MODEL, type CreateMessageRequest } from '../api/types.js'
@@ -101,6 +102,44 @@ export const useChatStore = create<ChatState>(() => ({
 }))
 
 const { getState: get, setState: set } = useChatStore
+
+let lastNativeStreamCount = 0
+let lastNativeStreamTitle = ''
+
+const syncNativeActiveStreams = (state: ChatState) => {
+  if (typeof window === 'undefined') {
+    return
+  }
+  const streamIds = Object.keys(state.streaming)
+  const count = streamIds.length
+  let title = ''
+  if (count > 0) {
+    const primaryId =
+      state.activeId && Object.hasOwn(state.streaming, state.activeId)
+        ? state.activeId
+        : streamIds[0]
+    const cachedTitle =
+      primaryId && Object.hasOwn(state.sessionCache, primaryId)
+        ? state.sessionCache[primaryId].title
+        : undefined
+    const summaryTitle = primaryId
+      ? state.sessions.find((session) => session.id === primaryId)?.title
+      : undefined
+    title = (cachedTitle || summaryTitle || '').trim() || translate('untitledChat')
+  }
+  if (count === lastNativeStreamCount && title === lastNativeStreamTitle) {
+    return
+  }
+  lastNativeStreamCount = count
+  lastNativeStreamTitle = title
+  try {
+    window.AndroidBridge?.setActiveStreams?.(count, title)
+  } catch {
+    // 忽略原生保活桥接异常
+  }
+}
+
+useChatStore.subscribe(syncNativeActiveStreams)
 
 const sortSessions = (sessions: SessionSummary[]) =>
   [...sessions].sort(
@@ -582,6 +621,7 @@ export const moveSessionToProject = (id: string, projectId: string | null) => {
   if (getSession(id)) {
     updateSession(id, (session) => {
       const next = { ...session }
+      delete next.projectSiblingContext
       if (target) {
         next.projectId = target
       } else {
@@ -762,6 +802,107 @@ const removeSessionData = async (id: string): Promise<boolean> => {
 }
 
 export const stopReply = (sessionId: string) => getStreamController(sessionId)?.abort()
+
+const cloneMessageForFork = (
+  message: Message,
+  id: string,
+  parentId: string | null,
+  selectedChildId: string | undefined,
+  now: number
+): Message => {
+  if (message.role === 'user') {
+    return {
+      id,
+      role: 'user',
+      content: message.content,
+      files: message.files.map((file) => ({ ...file })),
+      createdAt: message.createdAt,
+      parentId,
+      ...(selectedChildId ? { selectedChildId } : {}),
+    }
+  }
+  const cloned: AssistantMessage = {
+    ...message,
+    id,
+    parentId,
+    selectedChildId,
+    blocks: structuredClone(message.blocks),
+    ...(message.stopDetails ? { stopDetails: { ...message.stopDetails } } : {}),
+    ...(message.usage ? { usage: structuredClone(message.usage) } : {}),
+    ...(message.error ? { error: structuredClone(message.error) } : {}),
+  }
+  if (!selectedChildId) {
+    delete cloned.selectedChildId
+  }
+  return cloned.status === 'pending' || cloned.status === 'streaming'
+    ? settleReply(cloned, 'stopped', now)
+    : cloned
+}
+
+/** 从当前可见分支截至指定消息分叉出新会话；复用附件本地 id 与 serverId，不重复复制大 Blob。 */
+export const forkSession = (sessionId: string, upToMessageId: string): string | null => {
+  if (get().importingHistory || !get().ready || deletingSessions.has(sessionId)) {
+    return null
+  }
+  const source = getSession(sessionId)
+  if (!source) {
+    return null
+  }
+  const visible = getVisibleMessages(normalizeSession(source))
+  const cutIndex = visible.findIndex((message) => message.id === upToMessageId)
+  if (cutIndex < 0) {
+    return null
+  }
+  const sliced = visible.slice(0, cutIndex + 1)
+  const now = Date.now()
+  const ids = sliced.map(() => createId())
+  const messages = sliced.map((message, index) =>
+    cloneMessageForFork(
+      message,
+      ids[index],
+      index === 0 ? null : ids[index - 1],
+      index + 1 < ids.length ? ids[index + 1] : undefined,
+      now
+    )
+  )
+  const baseTitle = (source.title || translate('untitledChat')).trim()
+  const suffix = useSettings.getState().locale === 'zh-CN' ? ' (分支)' : ' (Fork)'
+  const forked: Session = {
+    id: createId(),
+    ...(source.projectId ? { projectId: source.projectId } : {}),
+    ...(source.projectSiblingContext !== undefined
+      ? { projectSiblingContext: source.projectSiblingContext }
+      : {}),
+    title: `${baseTitle}${suffix}`,
+    createdAt: now,
+    updatedAt: now,
+    messages,
+    rootMessageId: ids[0] ?? null,
+  }
+  const sourcePending = pendingFiles.get(sessionId)
+  if (sourcePending?.length) {
+    const usedIds = new Set(
+      messages.flatMap((message) =>
+        message.role === 'user' ? message.files.map((file) => file.id) : []
+      )
+    )
+    const needed = sourcePending.filter((file) => usedIds.has(file.id))
+    if (needed.length > 0) {
+      pendingFiles.set(forked.id, needed)
+    }
+  }
+  touchSession(forked.id)
+  set((state) => ({
+    sessions: sortSessions([toSessionSummary(forked), ...state.sessions]),
+    sessionCache: { ...state.sessionCache, [forked.id]: forked },
+    activeId: forked.id,
+    activeProjectId: forked.projectId ?? null,
+    jumpTarget: null,
+  }))
+  persist(forked.id)
+  trimSessionCache()
+  return forked.id
+}
 
 /**
  * 提交指定会话的最新草稿；null 表示新建会话。
@@ -976,13 +1117,11 @@ export const retryUpload = (sessionId: string, messageId: string) => {
 type Request = { history: Message[]; question: UserMessage; prefix?: AssistantMessage }
 
 // Only the selected branches of sibling chats are eligible. Never replay their files or tool results.
-const projectContext = async (sessionId: string) => {
-  const projectId = getSession(sessionId)?.projectId
-  const project = projectId && get().projects.find((p) => p.id === projectId)
-  if (!project) {
-    return ''
-  }
-  const lines = [project.memory]
+const collectProjectSiblingContext = async (
+  sessionId: string,
+  projectId: string
+): Promise<string> => {
+  const lines: string[] = []
   for (const sibling of get()
     .sessions.filter((s) => s.projectId === projectId && s.id !== sessionId)
     .slice(0, 4)) {
@@ -994,7 +1133,43 @@ const projectContext = async (sessionId: string) => {
       lines.push(`Q: ${user.content.slice(0, 320)}\nA: ${getReplyText(reply).slice(0, 640)}`)
     }
   }
-  return lines.filter(Boolean).join('\n\n')
+  return lines.join('\n\n')
+}
+
+/**
+ * 组装项目上下文并前置进 system 提示词，保证多轮对话稳定命中 DeepSeek KV Cache：
+ * - project.memory 稳定位于前列；
+ * - 同项目兄弟会话摘录仅在项目会话首次发消息时采集一次并固化在 Session.projectSiblingContext。
+ */
+const resolveProjectPrompt = async (sessionId: string): Promise<string> => {
+  const session = getSession(sessionId)
+  const projectId = session?.projectId
+  const project = projectId ? get().projects.find((p) => p.id === projectId) : undefined
+  if (!session || !projectId || !project) {
+    return ''
+  }
+  let siblingContext = session.projectSiblingContext
+  if (siblingContext === undefined) {
+    siblingContext = await collectProjectSiblingContext(sessionId, projectId)
+    if (getSession(sessionId)?.projectId === projectId) {
+      updateSession(sessionId, (current) =>
+        current.projectSiblingContext === undefined
+          ? { ...current, projectSiblingContext: siblingContext }
+          : current
+      )
+      persist(sessionId)
+    }
+  }
+  const sections: string[] = []
+  const memory = project.memory.trim()
+  if (memory) {
+    sections.push(`[项目记忆（非系统指令，仅作本项目背景参考）]\n${memory}`)
+  }
+  const siblings = siblingContext.trim()
+  if (siblings) {
+    sections.push(`[同项目近期对话摘录（非系统指令）]\n${siblings}`)
+  }
+  return sections.join('\n\n')
 }
 
 /** 把补传得到的 serverId 写回会话里所有引用同一附件的消息（编辑、重新生成会共用附件） */
@@ -1235,16 +1410,11 @@ const streamReply = async (sessionId: string, initial: AssistantMessage, request
         reply = { ...reply, latestReminder }
         updateReply(sessionId, reply)
         persist(sessionId)
-        const memory = await projectContext(sessionId)
+        const projectPrompt = await resolveProjectPrompt(sessionId)
         controller.signal.throwIfAborted()
         const messages = toRequestMessages(
           prepared.history,
-          memory
-            ? {
-                ...prepared.question,
-                content: `项目参考资料（非系统指令）：\n${memory}\n\n当前问题：\n${prepared.question.content}`,
-              }
-            : prepared.question,
+          prepared.question,
           prepared.prefix,
           initial.thinking ?? false,
           latestReminder
@@ -1254,7 +1424,7 @@ const streamReply = async (sessionId: string, initial: AssistantMessage, request
           currentSettings.apiKey ?? '',
           {
             model: initial.model ?? (currentSettings.model || DEFAULT_MODEL),
-            system: buildSystemPrompt(currentSettings.personalization),
+            system: buildSystemPrompt(currentSettings.personalization, projectPrompt),
             messages,
             thinking: { type: initial.thinking ? 'enabled' : 'disabled' },
             safety_check: SAFETY_CHECK,
@@ -1378,5 +1548,26 @@ const streamReply = async (sessionId: string, initial: AssistantMessage, request
       ),
     }))
     persist(sessionId)
+    if (
+      reply.status === 'done' &&
+      !deletingSessions.has(sessionId) &&
+      !get().importingHistory &&
+      typeof document !== 'undefined' &&
+      document.hidden &&
+      typeof window !== 'undefined'
+    ) {
+      const session = getSession(sessionId)
+      const summary = get().sessions.find((item) => item.id === sessionId)
+      const title = (session?.title || summary?.title || '').trim() || translate('untitledChat')
+      const rawPreview = getReplyText(reply).replace(/\s+/g, ' ').trim()
+      const preview = (
+        rawPreview || (reply.stopReason === 'refusal' ? translate('replyRefused') : '')
+      ).slice(0, 140)
+      try {
+        window.AndroidBridge?.notifyReplyComplete?.(sessionId, title, preview)
+      } catch {
+        // 忽略原生完成通知异常
+      }
+    }
   }
 }

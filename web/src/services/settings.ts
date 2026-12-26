@@ -59,34 +59,39 @@ export const hasPersonalizationContent = (p: Personalization): boolean =>
       p.customInstructions.trim()
   )
 
-/** 合并基础身份说明与全局自定义指令，生成请求 system 提示词 */
-export const buildSystemPrompt = (p: Personalization): string => {
-  if (!p.enabled || !hasPersonalizationContent(p)) {
-    return BASE_SYSTEM_PROMPT
+/** 合并基础身份说明、全局自定义指令与稳定项目上下文，生成请求 system 提示词 */
+export const buildSystemPrompt = (p: Personalization, projectPrompt?: string): string => {
+  const parts: string[] = [BASE_SYSTEM_PROMPT]
+  if (p.enabled && hasPersonalizationContent(p)) {
+    const sections: string[] = []
+    const nickname = p.nickname.trim()
+    const background = p.background.trim()
+    const custom = p.customInstructions.trim()
+    if (nickname) {
+      sections.push(`请称呼用户为「${nickname}」。`)
+    }
+    if (background) {
+      sections.push(`关于用户背景：\n${background}`)
+    }
+    if (p.stylePreset !== 'default') {
+      sections.push(`回复风格偏好：${STYLE_PROMPTS[p.stylePreset]}`)
+    }
+    if (p.languagePreference !== 'auto') {
+      sections.push(`语言偏好：${LANGUAGE_PROMPTS[p.languagePreference]}`)
+    }
+    if (custom) {
+      sections.push(`其他回复要求：\n${custom}`)
+    }
+    parts.push(`[用户自定义指令]\n${sections.join('\n\n')}`)
   }
-  const sections: string[] = []
-  const nickname = p.nickname.trim()
-  const background = p.background.trim()
-  const custom = p.customInstructions.trim()
-  if (nickname) {
-    sections.push(`请称呼用户为「${nickname}」。`)
+  const trimmedProject = projectPrompt?.trim()
+  if (trimmedProject) {
+    parts.push(trimmedProject)
   }
-  if (background) {
-    sections.push(`关于用户背景：\n${background}`)
-  }
-  if (p.stylePreset !== 'default') {
-    sections.push(`回复风格偏好：${STYLE_PROMPTS[p.stylePreset]}`)
-  }
-  if (p.languagePreference !== 'auto') {
-    sections.push(`语言偏好：${LANGUAGE_PROMPTS[p.languagePreference]}`)
-  }
-  if (custom) {
-    sections.push(`其他回复要求：\n${custom}`)
-  }
-  return `${BASE_SYSTEM_PROMPT}\n\n[用户自定义指令]\n${sections.join('\n\n')}`
+  return parts.join('\n\n')
 }
 
-/** 本机设置，存 localStorage：API Key、语言、主题、位置、朗读音色、个性化指令、当前模型、深度思考与智能搜索开关、侧边栏收起状态 */
+/** 本机设置，存 localStorage：API Key、语言、主题、位置、朗读音色、个性化指令、当前模型、深度思考与智能搜索开关、侧边栏收起状态、交互偏好 */
 type Settings = {
   apiKey: string | null
   locale: Locale
@@ -100,6 +105,9 @@ type Settings = {
   thinking: boolean
   search: boolean
   siderCollapsed: boolean
+  autoCollapseThinking: boolean
+  compressUploadedImages: boolean
+  hapticsEnabled: boolean
 }
 
 const KEYS = {
@@ -115,6 +123,9 @@ const KEYS = {
   thinking: 'chat-demo:thinking',
   search: 'chat-demo:search',
   siderCollapsed: 'chat-demo:sider-collapsed',
+  autoCollapseThinking: 'quovia:auto-collapse-thinking',
+  compressUploadedImages: 'quovia:compress-uploaded-images',
+  hapticsEnabled: 'quovia:haptics-enabled',
 } as const
 
 const read = (key: string) => {
@@ -240,6 +251,11 @@ const initialAvailableModels = (): string[] => {
   }
 }
 
+const readBoolean = (key: string, fallback: boolean): boolean => {
+  const saved = read(key)
+  return saved === null ? fallback : saved === 'true'
+}
+
 export const useSettings = create<Settings>(() => ({
   apiKey: read(KEYS.apiKey),
   locale: initialLocale(),
@@ -253,6 +269,9 @@ export const useSettings = create<Settings>(() => ({
   thinking: read(KEYS.thinking) === 'true',
   search: read(KEYS.search) === 'true',
   siderCollapsed: read(KEYS.siderCollapsed) === 'true',
+  autoCollapseThinking: readBoolean(KEYS.autoCollapseThinking, true),
+  compressUploadedImages: readBoolean(KEYS.compressUploadedImages, true),
+  hapticsEnabled: readBoolean(KEYS.hapticsEnabled, true),
 }))
 
 export const setPersonalization = (patch: Partial<Personalization>) => {
@@ -323,4 +342,19 @@ export const setSearch = (search: boolean) => {
 export const setSiderCollapsed = (siderCollapsed: boolean) => {
   write(KEYS.siderCollapsed, String(siderCollapsed))
   useSettings.setState({ siderCollapsed })
+}
+
+export const setAutoCollapseThinking = (autoCollapseThinking: boolean) => {
+  write(KEYS.autoCollapseThinking, String(autoCollapseThinking))
+  useSettings.setState({ autoCollapseThinking })
+}
+
+export const setCompressUploadedImages = (compressUploadedImages: boolean) => {
+  write(KEYS.compressUploadedImages, String(compressUploadedImages))
+  useSettings.setState({ compressUploadedImages })
+}
+
+export const setHapticsEnabled = (hapticsEnabled: boolean) => {
+  write(KEYS.hapticsEnabled, String(hapticsEnabled))
+  useSettings.setState({ hapticsEnabled })
 }

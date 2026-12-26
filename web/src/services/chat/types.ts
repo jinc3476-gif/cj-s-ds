@@ -112,6 +112,8 @@ export type Project = { id: string; name: string; memory: string }
 export type Session = {
   id: string
   projectId?: string
+  /** 项目会话首次发消息时固化的同项目兄弟会话摘录；空串表示已采集且无可用摘录。 */
+  projectSiblingContext?: string
   pinned?: boolean
   title: string
   createdAt: number

@@ -50,12 +50,14 @@ export const App = () => {
   )
   const frameRef = useMobileViewport(isMobile)
   const mainRef = useRef<HTMLElement>(null)
+  const pendingSessionIdRef = useRef<string | null>(null)
   const streaming = useChatStore((state) =>
     state.activeId === null ? false : Object.hasOwn(state.streaming, state.activeId)
   )
   const activeId = useChatStore((state) => state.activeId)
   const activeProjectId = useChatStore((state) => state.activeProjectId)
   const pageKey = activeId ? `${session ? 'chat' : 'loading'}:${activeId}` : `home:${activeProjectId ?? ''}`
+  const splashReady = ready || initError
 
   usePreventPageScroll(isMobile)
 
@@ -81,9 +83,38 @@ export const App = () => {
   }, [])
 
   useEffect(() => {
-    const timer = window.setTimeout(() => setShowSplash(false), 1050)
-    return () => window.clearTimeout(timer)
+    const onOpenSession = (event: Event) => {
+      const detail = (event as CustomEvent<{ sessionId?: unknown }>).detail
+      const sessionId = typeof detail?.sessionId === 'string' ? detail.sessionId.trim() : ''
+      if (!sessionId) {
+        return
+      }
+      if (useChatStore.getState().ready) {
+        selectSession(sessionId)
+      } else {
+        pendingSessionIdRef.current = sessionId
+      }
+    }
+    window.addEventListener('quovia-open-session', onOpenSession)
+    return () => window.removeEventListener('quovia-open-session', onOpenSession)
   }, [])
+
+  useEffect(() => {
+    if (ready && pendingSessionIdRef.current) {
+      const targetId = pendingSessionIdRef.current
+      pendingSessionIdRef.current = null
+      selectSession(targetId)
+    }
+  }, [ready])
+
+  useEffect(() => {
+    if (!splashReady) {
+      return
+    }
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    const timer = window.setTimeout(() => setShowSplash(false), reducedMotion ? 0 : 260)
+    return () => window.clearTimeout(timer)
+  }, [splashReady])
 
   return (
     <>
@@ -150,7 +181,12 @@ export const App = () => {
       <SettingsDialog />
       <Toast />
       {showSplash && (
-        <div className={styles.splash} data-theme={theme} aria-hidden="true">
+        <div
+          className={styles.splash}
+          data-theme={theme}
+          data-exiting={splashReady ? 'true' : undefined}
+          aria-hidden="true"
+        >
           <svg viewBox="0 0 108 108" focusable="false">
             <path
               fill="url(#quovia-splash-a)"
