@@ -1,18 +1,37 @@
-param([switch]$SkipWeb)
+﻿param([switch]$SkipWeb)
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
+
+function Invoke-WebNpm {
+    param(
+        [Parameter(Mandatory)][string[]]$NpmArgs,
+        [Parameter(Mandatory)][string]$FailureMessage
+    )
+    Push-Location web
+    try {
+        if (Get-Command npm.cmd -ErrorAction SilentlyContinue) {
+            & npm.cmd @NpmArgs
+        } elseif (Test-Path -LiteralPath '../.tooling/package/bin/npm-cli.js') {
+            & node ../.tooling/package/bin/npm-cli.js @NpmArgs
+        } else {
+            throw '请安装 Node.js 22.12+（包含 npm），然后重新运行。'
+        }
+        if ($LASTEXITCODE -ne 0) { throw $FailureMessage }
+    } finally {
+        Pop-Location
+    }
+}
+
 Push-Location $projectRoot
 try {
     if (-not $SkipWeb) {
         if (-not (Test-Path -LiteralPath 'web/node_modules')) {
-            Push-Location web
-            try {
-                if (Get-Command npm.cmd -ErrorAction SilentlyContinue) { & npm.cmd ci }
-                elseif (Test-Path -LiteralPath '../.tooling/package/bin/npm-cli.js') { & node ../.tooling/package/bin/npm-cli.js ci }
-                else { throw '请安装 Node.js 22.12+（包含 npm），然后重新运行。' }
-                if ($LASTEXITCODE -ne 0) { throw '前端依赖安装失败。' }
-            } finally { Pop-Location }
+            Invoke-WebNpm -NpmArgs @('ci') -FailureMessage '前端依赖安装失败。'
         }
+        Invoke-WebNpm -NpmArgs @('run', 'type') -FailureMessage '前端类型检查失败。'
+        Invoke-WebNpm -NpmArgs @('run', 'lint') -FailureMessage '前端代码检查失败。'
+        & node --test scripts/test-recorder.mjs
+        if ($LASTEXITCODE -ne 0) { throw '录音单元测试失败。' }
         & node scripts/build-web.mjs
         if ($LASTEXITCODE -ne 0) { throw '前端构建失败。' }
     }

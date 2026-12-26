@@ -6,21 +6,42 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
+import android.graphics.Bitmap;
 import android.graphics.drawable.ColorDrawable;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
+import android.os.SystemClock;
 import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyProperties;
 import android.util.Base64;
-import android.webkit.*;
+import android.view.ViewGroup;
+import android.webkit.MimeTypeMap;
+import android.webkit.PermissionRequest;
+import android.webkit.RenderProcessGoneDetail;
+import android.webkit.ValueCallback;
+import android.webkit.WebChromeClient;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.webkit.JavascriptInterface;
 import android.widget.Toast;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
-import java.io.*;
+import org.json.JSONObject;
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.security.KeyStore;
-import java.util.*;
-import java.util.concurrent.*;
-import javax.crypto.*;
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.Map;
+import javax.crypto.Cipher;
+import javax.crypto.KeyGenerator;
+import javax.crypto.SecretKey;
 import javax.crypto.spec.GCMParameterSpec;
 
 /** Bundled assets on a private HTTPS origin; API traffic goes directly to DeepSeek. */
@@ -29,30 +50,46 @@ public class MainActivity extends Activity {
     private static final String ORIGIN = "https://" + HOST;
     private static final String KEY_ALIAS = "jianliao-api-key-v1";
     private static final String PREF_THEME = "theme-preference";
+    private static final String PREF_NOTIF_REQUESTED = "notif-permission-requested";
     private static final int LIGHT_BG = 0xFFFFFFFF;
     private static final int DARK_BG = 0xFF19191B;
-    private static final int FILE_PICK = 42, AUDIO_PERMISSION = 43, EXPORT_FILE = 44;
+    private static final int AUDIO_PERMISSION = 43;
+    private static final int NOTIFICATION_PERMISSION = 48;
+    private static final long EXIT_BACK_INTERVAL_MS = 2000L;
+
     private WebView web;
-    private ValueCallback<Uri[]> fileCallback;
     private PermissionRequest microphoneRequest;
     private SharedPreferences preferences;
-    private final ExecutorService io = Executors.newSingleThreadExecutor();
-    private File pendingExport;
-    private String pendingExportMessage;
     private AppUpdater updater;
     private NativeAudioRecorder audioRecorder;
+    private FileBridgeHelper fileBridge;
+
+    private volatile boolean appInBackground;
+    private volatile int activeStreamsCount;
+    private volatile String activeStreamTitle = "";
+    private volatile boolean readAloudActive;
+    private volatile boolean trustedPageLoaded;
+    private String pendingOpenSessionId;
+    private long lastBackPressMs;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         preferences = getSharedPreferences("private-settings", MODE_PRIVATE);
         updater = new AppUpdater(this, state);
-        web = new WebView(this);
-        audioRecorder = new NativeAudioRecorder(this, event -> {
-            if (isAppPage()) web.evaluateJavascript(
-                    "window.dispatchEvent(new CustomEvent('jianliao-recorder',{detail:" + event + "}))", null);
-        });
-        applySystemTheme(isDarkForPreference(preferences.getString(PREF_THEME, "system")));
-        WebSettings settings = web.getSettings();
+        fileBridge = new FileBridgeHelper(this, () -> web, this::dispatchJsEvent);
+        audioRecorder = new NativeAudioRecorder(this, event -> dispatchJsEvent("jianliao-recorder", event));
+        applySystemTheme(isDarkForPreference(preferences.getString(PREF_THEME, "system"), getResources().getConfiguration()));
+        handleOpenSessionIntent(getIntent());
+        initWebView();
+    }
+
+    private void initWebView() {
+        destroyWebView(web);
+        trustedPageLoaded = false;
+        WebView next = new WebView(this);
+        next.setBackgroundColor(isDarkForPreference(
+                preferences.getString(PREF_THEME, "system"), getResources().getConfiguration()) ? DARK_BG : LIGHT_BG);
+        WebSettings settings = next.getSettings();
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
         settings.setAllowFileAccess(false);
@@ -61,13 +98,26 @@ public class MainActivity extends Activity {
         settings.setMediaPlaybackRequiresUserGesture(false);
         settings.setSupportMultipleWindows(true);
         settings.setJavaScriptCanOpenWindowsAutomatically(false);
-        web.addJavascriptInterface(new DeviceBridge(), "AndroidBridge");
-        web.setWebViewClient(new WebViewClient() {
-            @Override public void onPageFinished(WebView view, String url) {
-                if ((ORIGIN + "/index.html").equals(url)) updater.onPageReady();
+        next.addJavascriptInterface(new DeviceBridge(), "AndroidBridge");
+        next.setWebViewClient(new WebViewClient() {
+            @Override public void onPageStarted(WebView view, String url, Bitmap favicon) {
+                trustedPageLoaded = isTrustedAppUrl(url);
             }
+
+            @Override public void onPageFinished(WebView view, String url) {
+                boolean trusted = isTrustedAppUrl(url);
+                trustedPageLoaded = trusted;
+                if (trusted) {
+                    updater.onPageReady();
+                    flushPendingOpenSession();
+                }
+            }
+
             @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
                 Uri uri = request.getUrl();
+                if (request.isForMainFrame()) {
+                    trustedPageLoaded = isTrustedAppUrl(uri);
+                }
                 if (!HOST.equals(uri.getHost())) return null;
                 String path = uri.getPath();
                 if (path == null || path.contains("..") || path.indexOf(92) >= 0) return empty(403);
@@ -76,27 +126,50 @@ public class MainActivity extends Activity {
                     Map<String, String> headers = new HashMap<>();
                     headers.put("X-Content-Type-Options", "nosniff");
                     headers.put("Cache-Control", "no-cache");
-                    headers.put("Content-Security-Policy", "frame-src 'none'; object-src 'none'");
+                    headers.put("Content-Security-Policy", "frame-src 'self' data: blob:; object-src 'none'");
                     return new WebResourceResponse(mimeFor(path), "UTF-8", 200, "OK", headers, getAssets().open(path.substring(1)));
                 } catch (IOException error) { return empty(404); }
             }
+
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 Uri uri = request.getUrl();
-                if (HOST.equals(uri.getHost()) && "https".equals(uri.getScheme())) return false;
-                if (request.isForMainFrame() && request.hasGesture()) openExternal(uri);
+                if (HOST.equals(uri.getHost()) && "https".equals(uri.getScheme())) {
+                    if (request.isForMainFrame()) {
+                        trustedPageLoaded = isTrustedAppUrl(uri);
+                    }
+                    return false;
+                }
+                if (request.isForMainFrame()) {
+                    if (request.hasGesture()) openExternal(uri);
+                }
+                return true;
+            }
+
+            @Override public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+                if (view != web) return true;
+                trustedPageLoaded = false;
+                activeStreamsCount = 0;
+                readAloudActive = false;
+                ChatKeepAliveService.stopKeepAlive(MainActivity.this);
+                if (audioRecorder != null) audioRecorder.cancelActive();
+                if (fileBridge != null) fileBridge.cleanupTransientState();
+                if (microphoneRequest != null) {
+                    microphoneRequest.deny();
+                    microphoneRequest = null;
+                }
+                destroyWebView(view);
+                if (!isDestroyed() && !isFinishing()) {
+                    initWebView();
+                    toastShort("页面渲染已自动恢复");
+                }
                 return true;
             }
         });
-        web.setWebChromeClient(new WebChromeClient() {
+        next.setWebChromeClient(new WebChromeClient() {
             @Override public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback, FileChooserParams params) {
-                if (fileCallback != null) fileCallback.onReceiveValue(null);
-                fileCallback = callback;
-                Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
-                intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, params.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE);
-                try { startActivityForResult(intent, FILE_PICK); }
-                catch (Exception error) { fileCallback.onReceiveValue(null); fileCallback = null; toast("无法打开文件选择器"); }
-                return true;
+                return fileBridge.onShowFileChooser(callback, params);
             }
+
             @Override public void onPermissionRequest(PermissionRequest request) {
                 runOnUiThread(() -> {
                     if (!ORIGIN.equals(request.getOrigin().toString().replaceAll("/$", "")) ||
@@ -112,9 +185,11 @@ public class MainActivity extends Activity {
                     }
                 });
             }
+
             @Override public void onPermissionRequestCanceled(PermissionRequest request) {
                 if (microphoneRequest == request) microphoneRequest = null;
             }
+
             @Override public boolean onCreateWindow(WebView view, boolean dialog, boolean gesture, android.os.Message result) {
                 if (!gesture) return false;
                 WebView popup = new WebView(MainActivity.this);
@@ -127,13 +202,99 @@ public class MainActivity extends Activity {
                 result.sendToTarget(); return true;
             }
         });
+        web = next;
         setContentView(web);
         web.loadUrl(ORIGIN + "/index.html");
+    }
+
+    private void destroyWebView(WebView target) {
+        if (target == null) return;
+        if (target.getParent() instanceof ViewGroup) {
+            ((ViewGroup) target.getParent()).removeView(target);
+        }
+        target.removeJavascriptInterface("AndroidBridge");
+        target.destroy();
+        if (web == target) web = null;
+    }
+
+    @Override public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        if (preferences != null) {
+            applySystemTheme(isDarkForPreference(preferences.getString(PREF_THEME, "system"), newConfig));
+        }
+    }
+
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleOpenSessionIntent(intent);
+    }
+
+    private void handleOpenSessionIntent(Intent intent) {
+        if (intent == null) return;
+        String sessionId = intent.getStringExtra(ChatKeepAliveService.EXTRA_SESSION_ID);
+        if (sessionId == null || sessionId.trim().isEmpty()) return;
+        intent.removeExtra(ChatKeepAliveService.EXTRA_SESSION_ID);
+        if (trustedPageLoaded && web != null) {
+            dispatchOpenSession(sessionId);
+        } else {
+            pendingOpenSessionId = sessionId;
+        }
+    }
+
+    private void flushPendingOpenSession() {
+        String sessionId = pendingOpenSessionId;
+        if (sessionId == null || sessionId.isEmpty()) return;
+        pendingOpenSessionId = null;
+        dispatchOpenSession(sessionId);
+    }
+
+    private void dispatchOpenSession(String sessionId) {
+        JSONObject detail = new JSONObject();
+        try {
+            detail.put("sessionId", sessionId);
+        } catch (Exception ignored) { return; }
+        dispatchJsEvent("quovia-open-session", detail);
+    }
+
+    private void dispatchJsEvent(String eventName, JSONObject detail) {
+        runOnUiThread(() -> {
+            if (!isAppPage() || web == null || detail == null) return;
+            String payload = detail.toString()
+                    .replace("\u2028", "\\u2028")
+                    .replace("\u2029", "\\u2029");
+            web.evaluateJavascript(
+                    "window.dispatchEvent(new CustomEvent(" + JSONObject.quote(eventName) + ",{detail:" + payload + "}))",
+                    null
+            );
+        });
+    }
+
+    private void syncKeepAliveService() {
+        if (isDestroyed() || isFinishing()) return;
+        int count = activeStreamsCount;
+        boolean speaking = readAloudActive;
+        if (count > 0 || speaking) {
+            String title = count > 0 ? activeStreamTitle : "Quovia 语音朗读";
+            ChatKeepAliveService.startKeepAlive(this, count, title);
+        } else {
+            ChatKeepAliveService.stopKeepAlive(this);
+        }
+    }
+
+    private void maybeRequestNotificationPermission() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return;
+        if (appInBackground || isDestroyed() || isFinishing()) return;
+        if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) return;
+        if (preferences.getBoolean(PREF_NOTIF_REQUESTED, false)) return;
+        preferences.edit().putBoolean(PREF_NOTIF_REQUESTED, true).apply();
+        requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, NOTIFICATION_PERMISSION);
     }
 
     private WebResourceResponse empty(int code) {
         return new WebResourceResponse("text/plain", "UTF-8", code, "Unavailable", new HashMap<>(), new ByteArrayInputStream(new byte[0]));
     }
+
     private String mimeFor(String path) {
         if (path.endsWith(".js")) return "application/javascript";
         if (path.endsWith(".css")) return "text/css";
@@ -145,6 +306,7 @@ public class MainActivity extends Activity {
         String type = MimeTypeMap.getSingleton().getMimeTypeFromExtension(MimeTypeMap.getFileExtensionFromUrl(path));
         return type == null ? "application/octet-stream" : type;
     }
+
     private void openExternal(Uri uri) {
         if (HOST.equals(uri.getHost())) {
             String path = uri.getPath();
@@ -164,11 +326,11 @@ public class MainActivity extends Activity {
         if (!"https".equals(uri.getScheme()) && !"http".equals(uri.getScheme())) return;
         try { startActivity(new Intent(Intent.ACTION_VIEW, uri)); } catch (Exception ignored) { toast("未找到浏览器"); }
     }
-    private boolean isDarkForPreference(String preference) {
+
+    private boolean isDarkForPreference(String preference, Configuration config) {
         if ("dark".equals(preference)) return true;
         if ("light".equals(preference)) return false;
-        return (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
-                == Configuration.UI_MODE_NIGHT_YES;
+        return (config.uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
     }
 
     private void applySystemTheme(boolean dark) {
@@ -187,15 +349,26 @@ public class MainActivity extends Activity {
     }
 
     private void toast(String message) { runOnUiThread(() -> Toast.makeText(this, message, Toast.LENGTH_LONG).show()); }
+    private void toastShort(String message) { runOnUiThread(() -> Toast.makeText(this, message, Toast.LENGTH_SHORT).show()); }
+
+    private static boolean isTrustedAppUrl(String url) {
+        if (url == null) return false;
+        return isTrustedAppUrl(Uri.parse(url));
+    }
+
+    private static boolean isTrustedAppUrl(Uri uri) {
+        if (uri == null) return false;
+        if (!"https".equals(uri.getScheme()) || !HOST.equals(uri.getHost())) return false;
+        String path = uri.getPath();
+        return "/index.html".equals(path) || "/".equals(path);
+    }
 
     private boolean isAppPage() {
         if (isDestroyed() || web == null || web.getUrl() == null) return false;
-        Uri uri = Uri.parse(web.getUrl());
-        return "https".equals(uri.getScheme()) && HOST.equals(uri.getHost())
-                && "/index.html".equals(uri.getPath());
+        return isTrustedAppUrl(web.getUrl());
     }
 
-    private javax.crypto.SecretKey deviceKey() throws Exception {
+    private SecretKey deviceKey() throws Exception {
         KeyStore store = KeyStore.getInstance("AndroidKeyStore"); store.load(null);
         if (!store.containsAlias(KEY_ALIAS)) {
             KeyGenerator generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore");
@@ -203,70 +376,140 @@ public class MainActivity extends Activity {
                     .setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).build());
             generator.generateKey();
         }
-        return (javax.crypto.SecretKey) store.getKey(KEY_ALIAS, null);
+        return (SecretKey) store.getKey(KEY_ALIAS, null);
     }
 
     public class DeviceBridge {
-        @JavascriptInterface public void checkForUpdate() { runOnUiThread(() -> updater.check(true)); }
+        @JavascriptInterface public void checkForUpdate() {
+            if (!trustedPageLoaded) return;
+            runOnUiThread(() -> updater.check(true));
+        }
+
         @JavascriptInterface public void startNativeRecording(String id) {
+            if (!trustedPageLoaded) return;
             runOnUiThread(() -> { if (isAppPage() && !isFinishing()) audioRecorder.start(id); });
         }
+
         @JavascriptInterface public void stopNativeRecording(String id) {
+            if (!trustedPageLoaded) return;
             runOnUiThread(() -> audioRecorder.stop(id));
         }
+
         @JavascriptInterface public void cancelNativeRecording(String id) {
+            if (!trustedPageLoaded) return;
             runOnUiThread(() -> audioRecorder.cancel(id));
         }
+
         @JavascriptInterface public String getAppVersion() { return BuildConfig.VERSION_NAME; }
+
         @JavascriptInterface public boolean isUpdateConfigured() { return !BuildConfig.UPDATE_MANIFEST_URL.isEmpty(); }
+
         @JavascriptInterface public synchronized String getApiKey() {
+            if (!trustedPageLoaded) return "";
             String saved = preferences.getString("api-key", null);
             if (saved == null) return "";
             try {
                 String[] parts = saved.split(":");
                 Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
                 cipher.init(Cipher.DECRYPT_MODE, deviceKey(), new GCMParameterSpec(128, Base64.decode(parts[0], Base64.NO_WRAP)));
-                return new String(cipher.doFinal(Base64.decode(parts[1], Base64.NO_WRAP)), java.nio.charset.StandardCharsets.UTF_8);
+                return new String(cipher.doFinal(Base64.decode(parts[1], Base64.NO_WRAP)), StandardCharsets.UTF_8);
             } catch (Exception error) { toast("无法读取已保存的 API Key，请重新配置"); return ""; }
         }
+
         @JavascriptInterface public synchronized boolean setApiKey(String key) {
+            if (!trustedPageLoaded) return false;
             try {
                 if (key == null || key.trim().isEmpty()) return preferences.edit().remove("api-key").commit();
                 Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding"); cipher.init(Cipher.ENCRYPT_MODE, deviceKey());
-                byte[] encrypted = cipher.doFinal(key.trim().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                byte[] encrypted = cipher.doFinal(key.trim().getBytes(StandardCharsets.UTF_8));
                 return preferences.edit().putString("api-key", Base64.encodeToString(cipher.getIV(), Base64.NO_WRAP) + ":" + Base64.encodeToString(encrypted, Base64.NO_WRAP)).commit();
             } catch (Exception error) { return false; }
         }
+
         @JavascriptInterface public void syncTheme(String preference, boolean dark) {
+            if (!trustedPageLoaded) return;
             String normalized = "light".equals(preference) || "dark".equals(preference) ? preference : "system";
             preferences.edit().putString(PREF_THEME, normalized).apply();
             runOnUiThread(() -> {
                 if (!isDestroyed()) applySystemTheme(dark);
             });
         }
+
         @JavascriptInterface public void saveDownload(String name, String base64) {
-            io.execute(() -> {
-                try {
-                    if (base64.length() > 72_000_000) { toast("导出文件过大，请减少附件后重试"); return; }
-                    String safeName = new File(name == null || name.trim().isEmpty() ? "export.zip" : name).getName();
-                    boolean isMarkdown = safeName.toLowerCase(Locale.ROOT).endsWith(".md");
-                    String mime = isMarkdown ? "text/markdown" : "application/zip";
-                    String prefix = isMarkdown ? "chat-" : "history-";
-                    String suffix = isMarkdown ? ".md" : ".zip";
-                    String successToast = isMarkdown ? "对话已导出" : "历史记录已保存";
-                    File file = File.createTempFile(prefix, suffix, getCacheDir());
-                    try (FileOutputStream stream = new FileOutputStream(file)) { stream.write(Base64.decode(base64, Base64.DEFAULT)); }
-                    runOnUiThread(() -> {
-                        if (pendingExport != null) { file.delete(); toast("请先完成上一次导出"); return; }
-                        pendingExport = file;
-                        pendingExportMessage = successToast;
-                        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
-                                .setType(mime).putExtra(Intent.EXTRA_TITLE, safeName);
-                        try { startActivityForResult(intent, EXPORT_FILE); }
-                        catch (Exception error) { pendingExport.delete(); pendingExport = null; pendingExportMessage = null; toast("无法打开保存位置"); }
-                    });
-                } catch (Exception error) { toast("导出失败，请重试"); }
+            if (!trustedPageLoaded) return;
+            fileBridge.saveDownload(name, base64);
+        }
+
+        @JavascriptInterface public boolean exportBegin(String id, String name, String mimeType) {
+            if (!trustedPageLoaded) return false;
+            return fileBridge.exportBegin(id, name, mimeType);
+        }
+
+        @JavascriptInterface public boolean exportChunk(String id, String base64Chunk) {
+            if (!trustedPageLoaded) return false;
+            return fileBridge.exportChunk(id, base64Chunk);
+        }
+
+        @JavascriptInterface public void exportFinish(String id, String action) {
+            if (!trustedPageLoaded) return;
+            fileBridge.exportFinish(id, action);
+        }
+
+        @JavascriptInterface public void exportCancel(String id) {
+            if (!trustedPageLoaded) return;
+            fileBridge.exportCancel(id);
+        }
+
+        @JavascriptInterface public void renderPdfPage(String id, int pageIndex, int maxWidth) {
+            if (!trustedPageLoaded) return;
+            fileBridge.renderPdfPage(id, pageIndex, maxWidth);
+        }
+
+        @JavascriptInterface public void closePdf(String id) {
+            if (!trustedPageLoaded) return;
+            fileBridge.closePdf(id);
+        }
+
+        @JavascriptInterface public void printCurrentChat(String title) {
+            if (!trustedPageLoaded) return;
+            fileBridge.printCurrentChat(title);
+        }
+
+        @JavascriptInterface public void setNextFilePickerMode(String mode) {
+            if (!trustedPageLoaded) return;
+            fileBridge.setNextFilePickerMode(mode);
+        }
+
+        @JavascriptInterface public String getClipboardImage() {
+            if (!trustedPageLoaded) return "";
+            return fileBridge.getClipboardImage();
+        }
+
+        @JavascriptInterface public void hapticFeedback(String kind) {
+            if (!trustedPageLoaded) return;
+            fileBridge.hapticFeedback(kind);
+        }
+
+        @JavascriptInterface public void setActiveStreams(int count, String title) {
+            if (!trustedPageLoaded) return;
+            int safeCount = Math.max(0, count);
+            activeStreamsCount = safeCount;
+            activeStreamTitle = title == null ? "" : title;
+            runOnUiThread(() -> {
+                if (safeCount > 0) maybeRequestNotificationPermission();
+                syncKeepAliveService();
             });
+        }
+
+        @JavascriptInterface public void setReadAloudActive(boolean active) {
+            if (!trustedPageLoaded) return;
+            readAloudActive = active;
+            runOnUiThread(MainActivity.this::syncKeepAliveService);
+        }
+
+        @JavascriptInterface public void notifyReplyComplete(String sessionId, String title, String preview) {
+            if (!trustedPageLoaded || !appInBackground) return;
+            ChatKeepAliveService.notifyReplyComplete(MainActivity.this, sessionId, title, preview);
         }
     }
 
@@ -281,44 +524,81 @@ public class MainActivity extends Activity {
             audioRecorder.onPermissionResult(grants.length > 0 && grants[0] == PackageManager.PERMISSION_GRANTED);
         }
     }
+
     @Override protected void onActivityResult(int code, int result, Intent data) {
         super.onActivityResult(code, result, data);
-        if (code == AppUpdater.INSTALL_PERMISSION) updater.onPermissionResult();
-        if (code == FILE_PICK && fileCallback != null) {
-            ArrayList<Uri> uris = new ArrayList<>();
-            if (result == RESULT_OK && data != null) {
-                if (data.getClipData() != null) for (int i = 0; i < data.getClipData().getItemCount(); i++) uris.add(data.getClipData().getItemAt(i).getUri());
-                else if (data.getData() != null) uris.add(data.getData());
-            }
-            fileCallback.onReceiveValue(uris.isEmpty() ? null : uris.toArray(new Uri[0])); fileCallback = null;
+        if (code == AppUpdater.INSTALL_PERMISSION) {
+            updater.onPermissionResult();
+            return;
         }
-        if (code == EXPORT_FILE && pendingExport != null) {
-            File file = pendingExport; pendingExport = null;
-            String savedMessage = pendingExportMessage != null ? pendingExportMessage : "历史记录已保存";
-            pendingExportMessage = null;
-            if (result != RESULT_OK || data == null || data.getData() == null) { file.delete(); return; }
-            Uri destination = data.getData();
-            io.execute(() -> {
-                try (InputStream in = new FileInputStream(file); OutputStream out = getContentResolver().openOutputStream(destination)) {
-                    if (out == null) throw new IOException();
-                    byte[] buffer = new byte[65536]; int count; while ((count = in.read(buffer)) != -1) out.write(buffer, 0, count);
-                    toast(savedMessage);
-                } catch (Exception error) { toast("保存失败，请重试"); } finally { file.delete(); }
-            });
-        }
+        fileBridge.onActivityResult(code, result, data);
     }
+
+    @SuppressWarnings("deprecation")
     @Override public void onBackPressed() {
-        web.evaluateJavascript("window.handleAndroidBack ? window.handleAndroidBack() : false", result -> { if (!"true".equals(result)) super.onBackPressed(); });
+        if (web == null || !trustedPageLoaded) {
+            handleExitBackPress();
+            return;
+        }
+        web.evaluateJavascript("window.handleAndroidBack ? window.handleAndroidBack() : false", result -> {
+            if ("true".equals(result)) {
+                lastBackPressMs = 0L;
+            } else {
+                handleExitBackPress();
+            }
+        });
     }
+
+    @SuppressWarnings("deprecation")
+    private void handleExitBackPress() {
+        if (isDestroyed() || isFinishing()) return;
+        long now = SystemClock.elapsedRealtime();
+        if (now - lastBackPressMs <= EXIT_BACK_INTERVAL_MS) {
+            lastBackPressMs = 0L;
+            MainActivity.super.onBackPressed();
+        } else {
+            lastBackPressMs = now;
+            Toast.makeText(this, "再按一次退出 Quovia", Toast.LENGTH_SHORT).show();
+        }
+    }
+
     @Override protected void onSaveInstanceState(Bundle state) { updater.saveState(state); super.onSaveInstanceState(state); }
-    @Override protected void onPause() { updater.onPause(); super.onPause(); web.onPause(); }
-    @Override protected void onResume() { super.onResume(); if (web != null) web.onResume(); if (updater != null) updater.onResume(); }
-    @Override protected void onStop() { audioRecorder.cancelActive(); super.onStop(); }
+
+    @Override protected void onPause() {
+        appInBackground = true;
+        ChatKeepAliveService.setAppInBackground(true);
+        updater.onPause();
+        super.onPause();
+        if (web != null && activeStreamsCount <= 0 && !readAloudActive) {
+            web.onPause();
+        }
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        appInBackground = false;
+        ChatKeepAliveService.setAppInBackground(false);
+        if (web != null) web.onResume();
+        if (updater != null) updater.onResume();
+        if (activeStreamsCount > 0 || readAloudActive) syncKeepAliveService();
+    }
+
+    @Override protected void onStop() {
+        audioRecorder.cancelActive();
+        super.onStop();
+    }
+
     @Override protected void onDestroy() {
+        trustedPageLoaded = false;
+        activeStreamsCount = 0;
+        readAloudActive = false;
+        ChatKeepAliveService.setAppInBackground(false);
+        ChatKeepAliveService.stopKeepAlive(this);
         updater.destroy();
         audioRecorder.destroy();
-        if (fileCallback != null) fileCallback.onReceiveValue(null);
+        fileBridge.destroy();
         if (microphoneRequest != null) microphoneRequest.deny();
-        web.removeJavascriptInterface("AndroidBridge"); web.destroy(); io.shutdown(); super.onDestroy();
+        destroyWebView(web);
+        super.onDestroy();
     }
 }

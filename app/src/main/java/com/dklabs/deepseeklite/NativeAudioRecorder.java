@@ -6,6 +6,7 @@ import android.content.pm.PackageManager;
 import android.media.AudioFormat;
 import android.media.AudioRecord;
 import android.media.MediaRecorder;
+import android.os.SystemClock;
 import android.util.Base64;
 import org.json.JSONObject;
 import java.io.ByteArrayOutputStream;
@@ -22,6 +23,8 @@ final class NativeAudioRecorder {
     private static final int RATE = 16000;
     private static final int MAX_BYTES = RATE * 2 * 120;
     private static final int CHUNK_BYTES = 192 * 1024;
+    private static final int READ_BUFFER_BYTES = 1920; // 60ms of 16kHz 16-bit mono PCM
+    private static final long LEVEL_INTERVAL_MS = 60L;
 
     private final Activity activity;
     private final Consumer<JSONObject> events;
@@ -88,7 +91,10 @@ final class NativeAudioRecorder {
                 throw new IllegalStateException("Audio input did not start");
             }
             emit(id, "recording", null, null, false);
-            byte[] buffer = new byte[4096];
+            byte[] buffer = new byte[READ_BUFFER_BYTES];
+            double levelSumSq = 0.0;
+            int levelSamples = 0;
+            long lastLevelAt = SystemClock.elapsedRealtime();
             while (true) {
                 synchronized (this) {
                     if (!id.equals(activeId) || cancelled) return;
@@ -100,7 +106,28 @@ final class NativeAudioRecorder {
                     if (stopping && count < 0) break;
                 }
                 if (count < 0) throw new IllegalStateException("Audio input stopped unexpectedly");
-                if (count > 0) pcm.write(buffer, 0, count);
+                if (count > 0) {
+                    pcm.write(buffer, 0, count);
+                    int pairs = count & ~1;
+                    for (int i = 0; i < pairs; i += 2) {
+                        int sample = (buffer[i] & 0xFF) | (buffer[i + 1] << 8);
+                        double norm = sample / 32768.0;
+                        levelSumSq += norm * norm;
+                    }
+                    levelSamples += pairs / 2;
+                    long now = SystemClock.elapsedRealtime();
+                    if (levelSamples > 0 && now - lastLevelAt >= LEVEL_INTERVAL_MS) {
+                        double level = computeNormalizedLevel(levelSumSq, levelSamples);
+                        levelSumSq = 0.0;
+                        levelSamples = 0;
+                        lastLevelAt = now;
+                        synchronized (this) {
+                            if (id.equals(activeId) && !cancelled && !stopping) {
+                                emitLevel(id, level);
+                            }
+                        }
+                    }
+                }
                 if (pcm.size() >= MAX_BYTES) {
                     limited = true;
                     break;
@@ -168,6 +195,35 @@ final class NativeAudioRecorder {
             if (limited) event.put("limited", true);
         } catch (Exception ignored) { return; }
         activity.runOnUiThread(() -> events.accept(event));
+    }
+
+    private void emitLevel(String id, double level) {
+        JSONObject event = new JSONObject();
+        try {
+            event.put("id", id);
+            event.put("state", "level");
+            event.put("level", level);
+        } catch (Exception ignored) { return; }
+        activity.runOnUiThread(() -> events.accept(event));
+    }
+
+    static double computeNormalizedLevel(double sumSq, int sampleCount) {
+        if (sampleCount <= 0 || !Double.isFinite(sumSq) || sumSq <= 0.0) return 0.0;
+        double rms = Math.sqrt(sumSq / sampleCount);
+        double scaled = Math.min(1.0, Math.max(0.0, rms * 2.5));
+        return Math.round(scaled * 1000.0) / 1000.0;
+    }
+
+    static double computeBufferLevel(byte[] pcm, int length) {
+        if (pcm == null || length < 2) return 0.0;
+        int pairs = Math.min(pcm.length, length) & ~1;
+        double sumSq = 0.0;
+        for (int i = 0; i < pairs; i += 2) {
+            int sample = (pcm[i] & 0xFF) | (pcm[i + 1] << 8);
+            double norm = sample / 32768.0;
+            sumSq += norm * norm;
+        }
+        return computeNormalizedLevel(sumSq, pairs / 2);
     }
 
     private static byte[] wav(byte[] pcm) {
