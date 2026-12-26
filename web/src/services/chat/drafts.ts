@@ -23,9 +23,116 @@ type Draft = { text: string; attachments: DraftAttachment[] }
 
 export const EMPTY_DRAFT: Draft = { text: '', attachments: [] }
 
-/** 草稿只保存在本次页面的内存中，独立于会话详情缓存；null 是新对话的草稿。 */
+const STORAGE_KEY = 'quovia:drafts:v1'
+const HOME_STORAGE_ID = '__quovia_home__'
+const MAX_PERSISTED_DRAFTS = 30
+const PERSIST_DEBOUNCE_MS = 200
+
+type PersistedDraftEntry = {
+  text: string
+  updatedAt: number
+}
+
+const toStorageKey = (sessionId: string | null): string => sessionId ?? HOME_STORAGE_ID
+const fromStorageKey = (key: string): string | null => (key === HOME_STORAGE_ID ? null : key)
+
+const textDraftMeta = new Map<string, PersistedDraftEntry>()
+let persistTimer: number | undefined
+
+const readPersistedDrafts = (): Map<string | null, Draft> => {
+  const restored = new Map<string | null, Draft>()
+  if (typeof localStorage === 'undefined') {
+    return restored
+  }
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY)
+    if (!raw) {
+      return restored
+    }
+    const parsed: unknown = JSON.parse(raw)
+    if (typeof parsed !== 'object' || parsed === null) {
+      return restored
+    }
+    const entries: [string, PersistedDraftEntry][] = []
+    for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
+      if (typeof value === 'string') {
+        if (value.length > 0) {
+          entries.push([key, { text: value, updatedAt: 0 }])
+        }
+      } else if (typeof value === 'object' && value !== null) {
+        const record = value as Record<string, unknown>
+        if (typeof record.text === 'string' && record.text.length > 0) {
+          const updatedAt = typeof record.updatedAt === 'number' ? record.updatedAt : 0
+          entries.push([key, { text: record.text, updatedAt }])
+        }
+      }
+    }
+    entries.sort((a, b) => b[1].updatedAt - a[1].updatedAt)
+    for (const [key, entry] of entries.slice(0, MAX_PERSISTED_DRAFTS)) {
+      textDraftMeta.set(key, entry)
+      restored.set(fromStorageKey(key), { text: entry.text, attachments: [] })
+    }
+  } catch {
+    // 本地存储不可用或内容损坏时回退为空草稿
+  }
+  return restored
+}
+
+const writePersistedDraftsNow = () => {
+  if (persistTimer !== undefined) {
+    window.clearTimeout(persistTimer)
+    persistTimer = undefined
+  }
+  if (typeof localStorage === 'undefined') {
+    return
+  }
+  try {
+    if (textDraftMeta.size === 0) {
+      localStorage.removeItem(STORAGE_KEY)
+      return
+    }
+    const entries = [...textDraftMeta.entries()]
+      .sort((a, b) => b[1].updatedAt - a[1].updatedAt)
+      .slice(0, MAX_PERSISTED_DRAFTS)
+    if (entries.length < textDraftMeta.size) {
+      textDraftMeta.clear()
+      for (const [key, value] of entries) {
+        textDraftMeta.set(key, value)
+      }
+    }
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(Object.fromEntries(entries)))
+  } catch {
+    // 忽略配额或隐私模式写入失败
+  }
+}
+
+const schedulePersistDrafts = () => {
+  if (typeof window === 'undefined') {
+    return
+  }
+  if (persistTimer !== undefined) {
+    window.clearTimeout(persistTimer)
+  }
+  persistTimer = window.setTimeout(writePersistedDraftsNow, PERSIST_DEBOUNCE_MS)
+}
+
+if (typeof window !== 'undefined' && typeof document !== 'undefined') {
+  const flushIfPending = () => {
+    if (persistTimer !== undefined) {
+      writePersistedDraftsNow()
+    }
+  }
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') {
+      flushIfPending()
+    }
+  })
+  window.addEventListener('pagehide', flushIfPending)
+}
+
+/** 纯文本草稿防抖持久化到 localStorage（上限 30 条），附件仅存内存；null 是新对话的草稿。 */
 export const useDrafts = create<{ drafts: Map<string | null, Draft> }>(() => ({
-  drafts: new Map(),
+  drafts: readPersistedDrafts(),
 }))
 
 export const getDraft = (sessionId: string | null): Draft =>
@@ -43,8 +150,16 @@ const updateDraft = (sessionId: string | null, update: (draft: Draft) => Draft) 
     return { drafts }
   })
 
-export const setDraftText = (sessionId: string | null, text: string) =>
+export const setDraftText = (sessionId: string | null, text: string) => {
   updateDraft(sessionId, (draft) => ({ ...draft, text }))
+  const key = toStorageKey(sessionId)
+  if (text.length > 0) {
+    textDraftMeta.set(key, { text, updatedAt: Date.now() })
+  } else {
+    textDraftMeta.delete(key)
+  }
+  schedulePersistDrafts()
+}
 
 const upload = (attachment: DraftAttachment, apiKey: string) => {
   // 上传任务负责记录错误，输入框的附件卡片展示失败及重试入口。
@@ -145,12 +260,16 @@ export const removeDraftAttachment = (sessionId: string | null, attachmentId: st
 export const clearSentDraft = (sessionId: string | null) => {
   getDraft(sessionId).attachments.forEach((attachment) => releaseAttachment(attachment, false))
   updateDraft(sessionId, () => EMPTY_DRAFT)
+  textDraftMeta.delete(toStorageKey(sessionId))
+  writePersistedDraftsNow()
 }
 
 /** 删除会话或替换历史成功后，释放尚未发送的草稿及上传任务。 */
 export const clearDraft = (sessionId: string | null) => {
   getDraft(sessionId).attachments.forEach((attachment) => releaseAttachment(attachment, true))
   updateDraft(sessionId, () => EMPTY_DRAFT)
+  textDraftMeta.delete(toStorageKey(sessionId))
+  writePersistedDraftsNow()
 }
 
 export const clearAllDrafts = () => {
@@ -158,4 +277,6 @@ export const clearAllDrafts = () => {
     draft.attachments.forEach((attachment) => releaseAttachment(attachment, true))
   }
   useDrafts.setState({ drafts: new Map() })
+  textDraftMeta.clear()
+  writePersistedDraftsNow()
 }

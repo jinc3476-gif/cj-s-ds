@@ -3,6 +3,7 @@ import { memo } from 'react'
 import { useTranslate } from '../../i18n/index.js'
 import { useUploads, type UploadTask } from '../../services/attachments.js'
 import type { DraftAttachment } from '../../services/chat/drafts.js'
+import { triggerHaptic } from '../../services/haptics.js'
 import { IconCloseFill14, IconRefreshOutline16 } from '../base/icons.js'
 import { Tooltip } from '../base/Tooltip.js'
 import { FileCard } from '../files/FileCard.js'
@@ -57,6 +58,10 @@ const AttachmentItem = ({
   const retryLabel = t('uploadRetry', { message: error ?? t('uploadFileStatusFailed') })
   // 「上传失败」只显示重试图标，其余原因写在图片上：可重试时在图标下方，不可重试时贴底
   const showReason = failed && error !== undefined && error !== t('uploadFileStatusFailed')
+  const handleRemove = () => {
+    triggerHaptic('light')
+    onRemove()
+  }
   return item.previewUrl ? (
     <div
       className={clsx(styles.attachment, failed && styles.attachmentFailed)}
@@ -81,7 +86,7 @@ const AttachmentItem = ({
         type="button"
         className={clsx(styles.remove, failed && !retry && styles.invalidRemove)}
         aria-label={t('delete')}
-        onClick={onRemove}
+        onClick={handleRemove}
       >
         <IconCloseFill14 />
       </button>
@@ -93,7 +98,7 @@ const AttachmentItem = ({
       status={status}
       error={error}
       onRetry={retry}
-      onRemove={onRemove}
+      onRemove={handleRemove}
     />
   )
 }

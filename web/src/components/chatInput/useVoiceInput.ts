@@ -46,6 +46,7 @@ type Session = {
 export const useVoiceInput = (onText: (text: string) => void) => {
   const [status, setStatus] = useState<VoiceInputStatus>('idle')
   const [seconds, setSeconds] = useState(0)
+  const [level, setLevel] = useState(0)
   const active = useRef<Session | null>(null)
   const onTextRef = useRef(onText)
   onTextRef.current = onText
@@ -64,6 +65,7 @@ export const useVoiceInput = (onText: (text: string) => void) => {
     window.clearTimeout(session?.startupTimer)
     session?.controller.abort()
     session?.recording?.cancel()
+    setLevel(0)
     setStatus('idle')
   }, [])
 
@@ -82,6 +84,7 @@ export const useVoiceInput = (onText: (text: string) => void) => {
       return
     }
     delete session.recording
+    setLevel(0)
     setStatus('transcribing')
     try {
       const audio = await recording.stop()
@@ -102,6 +105,7 @@ export const useVoiceInput = (onText: (text: string) => void) => {
       recording.cancel()
       if (active.current === session) {
         active.current = null
+        setLevel(0)
         setStatus('idle')
       }
     }
@@ -124,6 +128,7 @@ export const useVoiceInput = (onText: (text: string) => void) => {
     const session: Session = { starting: true, controller: new AbortController() }
     active.current = session
     setSeconds(0)
+    setLevel(0)
     setStatus('starting')
     // A permission prompt can remain pending without an error.
     session.startupTimer = window.setTimeout(() => {
@@ -140,8 +145,13 @@ export const useVoiceInput = (onText: (text: string) => void) => {
           void finish()
         }
       }
+      const onLevel = (nextLevel: number) => {
+        if (active.current === session) {
+          setLevel(nextLevel)
+        }
+      }
       const recording = native
-        ? await startNativeRecording(onLimit, session.controller.signal)
+        ? await startNativeRecording(onLimit, session.controller.signal, onLevel)
         : await startRecording(onLimit, session.controller.signal)
       if (active.current !== session) {
         recording.cancel()
@@ -181,5 +191,5 @@ export const useVoiceInput = (onText: (text: string) => void) => {
     return () => clearInterval(timer)
   }, [status])
 
-  return { status, seconds, start, finish, cancel }
+  return { status, seconds, level, start, finish, cancel }
 }

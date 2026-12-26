@@ -1,5 +1,5 @@
 import clsx from 'clsx'
-import { memo, useCallback, useEffect, useRef } from 'react'
+import { memo, useCallback, useEffect, useRef, useState } from 'react'
 import {
   IconGlobeLanguageOutline14,
   IconMicOutline16,
@@ -21,9 +21,12 @@ import {
   setDraftText,
   useDrafts,
 } from '../../services/chat/drafts.js'
+import { triggerHaptic } from '../../services/haptics.js'
+import { supportsNativeRecording } from '../../services/speech/nativeRecorder.js'
 import { stopReadAloud } from '../../services/speech/readAloud.js'
 import { Tooltip } from '../base/Tooltip.js'
 import { ensureApiKey } from '../settings/settingsDialogState.js'
+import { AttachmentSheet, compressImageIfNeeded } from './AttachmentSheet.js'
 import { DragMask, useFileDrop } from './DragMask.js'
 import { showToast } from '../base/toastState.js'
 import { ACCEPT, useUploads } from '../../services/attachments.js'
@@ -33,7 +36,9 @@ import { useVoicePress } from './useVoicePress.js'
 import { useTranslate } from '../../i18n/index.js'
 import styles from './ChatInput.module.css'
 
-/** 输入框：自适应高度的文本框 + 文件 + 深度思考与智能搜索开关 + 语音输入 + 发送 / 停止 */
+const WAVE_BAR_WEIGHTS = [0.4, 0.68, 0.9, 1, 0.86, 0.64, 0.38] as const
+
+/** 输入框：自适应高度的文本框 + 快捷附件抽屉 + 深度思考与智能搜索开关 + 语音输入 + 发送 / 停止 */
 export const ChatInput = memo(function ChatInput({ sessionId }: { sessionId: string | null }) {
   // 切换目标时释放录音、转写和 DOM 状态；文字与附件由草稿服务保留。
   const projectId = useChatStore(state => state.activeProjectId)
@@ -54,19 +59,29 @@ const Input = ({ sessionId, draftId }: { sessionId: string | null; draftId: stri
   const importingHistory = useChatStore((state) => state.importingHistory)
   const isMobile = useIsMobile()
   const search = useSettings((state) => state.search)
+  const [sheetOpen, setSheetOpen] = useState(false)
+  const galleryInputRef = useRef<HTMLInputElement>(null)
+  const cameraInputRef = useRef<HTMLInputElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const holding = useRef(false)
 
-  const acceptFiles = (files: File[]) => {
-    if (files.length === 0 || useChatStore.getState().importingHistory || !ensureApiKey()) {
-      return
-    }
-    const error = addDraftFiles(draftId, files, useSettings.getState().apiKey ?? '')
-    if (error) {
-      showToast(error)
-    }
-  }
+  const acceptFiles = useCallback(
+    async (files: File[]) => {
+      if (files.length === 0 || useChatStore.getState().importingHistory || !ensureApiKey()) {
+        return
+      }
+      const processed = await Promise.all(files.map((file) => compressImageIfNeeded(file)))
+      if (useChatStore.getState().importingHistory) {
+        return
+      }
+      const error = addDraftFiles(draftId, processed, useSettings.getState().apiKey ?? '')
+      if (error) {
+        showToast(error)
+      }
+    },
+    [draftId]
+  )
   const retryFile = useCallback(
     (id: string) => {
       if (!useChatStore.getState().importingHistory && ensureApiKey()) {
@@ -83,7 +98,9 @@ const Input = ({ sessionId, draftId }: { sessionId: string | null; draftId: stri
     },
     [draftId]
   )
-  const dragging = useFileDrop(acceptFiles)
+  const dragging = useFileDrop((files) => {
+    void acceptFiles(files)
+  })
 
   /** 转写结果插入到光标处，并把光标移到插入内容之后 */
   const voice = useVoiceInput((transcript) => {
@@ -105,6 +122,7 @@ const Input = ({ sessionId, draftId }: { sessionId: string | null; draftId: stri
       useChatStore.subscribe((state, previous) => {
         if (state.importingHistory && !previous.importingHistory) {
           cancelVoice()
+          setSheetOpen(false)
         }
       }),
     [cancelVoice]
@@ -121,19 +139,25 @@ const Input = ({ sessionId, draftId }: { sessionId: string | null; draftId: stri
     () => void voice.finish(),
     voice.cancel
   )
+  const cancellingVoice = recording && press.cancelling
+  const nativeVoice = supportsNativeRecording()
   const micLabel =
     voice.status === 'starting'
       ? t('voiceInputCancelStart')
-      : recording
-        ? t('voiceInputStop')
-        : voice.status === 'transcribing'
-          ? t('voiceInputCancel')
-          : t('voiceInput')
+      : cancellingVoice
+        ? t('voiceReleaseCancelHint')
+        : recording
+          ? t('voiceInputStop')
+          : voice.status === 'transcribing'
+            ? t('voiceInputCancel')
+            : t('voiceInput')
   const voiceHint =
     voice.status === 'starting'
       ? t('voiceInputStarting')
       : recording
-        ? t(holding.current ? 'voiceInputHoldHint' : 'voiceInputTapHint')
+        ? cancellingVoice
+          ? t('voiceReleaseCancelHint')
+          : t(holding.current ? 'voiceSlideCancelHint' : 'voiceInputTapHint')
         : voice.status === 'transcribing'
           ? t('voiceInputTranscribing')
           : ''
@@ -154,12 +178,31 @@ const Input = ({ sessionId, draftId }: { sessionId: string | null; draftId: stri
     if (!ensureApiKey() || !sendMessage(sessionId)) {
       return
     }
+    triggerHaptic('light')
     stopReadAloud()
     if (isMobile) {
       textareaRef.current?.blur()
     } else {
       textareaRef.current?.focus()
     }
+  }
+
+  const pickGallery = () => {
+    setSheetOpen(false)
+    window.AndroidBridge?.setNextFilePickerMode?.('gallery')
+    galleryInputRef.current?.click()
+  }
+
+  const pickCamera = () => {
+    setSheetOpen(false)
+    window.AndroidBridge?.setNextFilePickerMode?.('camera')
+    cameraInputRef.current?.click()
+  }
+
+  const pickFile = () => {
+    setSheetOpen(false)
+    window.AndroidBridge?.setNextFilePickerMode?.('file')
+    fileInputRef.current?.click()
   }
 
   return (
@@ -185,20 +228,6 @@ const Input = ({ sessionId, draftId }: { sessionId: string | null; draftId: stri
           readOnly={voiceBusy}
           value={text}
           onChange={(event) => setText(event.target.value)}
-          onPointerDown={(event) => press.begin(event, !voiceBusy && !text && !importingHistory)}
-          onPointerUp={press.onPointerUp}
-          onPointerCancel={press.onPointerCancel}
-          onLostPointerCapture={press.onLostPointerCapture}
-          onContextMenu={(event) => {
-            if (!text && holding.current && voiceBusy) {
-              event.preventDefault()
-            }
-          }}
-          onClick={(event) => {
-            if (press.consumeClick()) {
-              event.preventDefault()
-            }
-          }}
           onMouseDown={(event) => {
             // 首次点击时手动聚焦，避免 Safari 把整个页面滚到输入框位置。
             if (isMobile && event.button === 0 && document.activeElement !== event.currentTarget) {
@@ -216,21 +245,47 @@ const Input = ({ sessionId, draftId }: { sessionId: string | null; draftId: stri
             const files = Array.from(event.clipboardData.files)
             if (files.length > 0) {
               event.preventDefault()
-              acceptFiles(files)
+              void acceptFiles(files)
             }
           }}
         />
-        <div className={styles.voiceStatus} role="status">
-          {voiceBusy && (
+        <div
+          className={clsx(styles.voiceStatus, cancellingVoice && styles.voiceCancelling)}
+          role="status"
+        >
+          {voiceBusy ? (
             <>
-              <span>{voiceHint}</span>
-              {recording && (
-                <time aria-hidden="true">
+              {recording ? (
+                <span className={styles.waveform} aria-hidden="true">
+                  {WAVE_BAR_WEIGHTS.map((weight, index) => {
+                    const useLiveLevel = nativeVoice || voice.level > 0.005
+                    const energy = Math.pow(Math.max(0, Math.min(1, voice.level)), 0.65)
+                    const liveScale = Math.max(0.22, Math.min(1, 0.22 + energy * weight * 0.92))
+                    return (
+                      <span
+                        key={index}
+                        className={clsx(
+                          styles.waveBar,
+                          !useLiveLevel && styles.waveBarAnimated
+                        )}
+                        style={
+                          useLiveLevel
+                            ? { transform: `scaleY(${liveScale.toFixed(3)})` }
+                            : { animationDelay: `${index * 90}ms` }
+                        }
+                      />
+                    )
+                  })}
+                </span>
+              ) : null}
+              <span className={styles.voiceHintText}>{voiceHint}</span>
+              {recording ? (
+                <time className={styles.voiceTime} aria-hidden="true">
                   {Math.floor(voice.seconds / 60)}:{String(voice.seconds % 60).padStart(2, '0')}
                 </time>
-              )}
+              ) : null}
             </>
-          )}
+          ) : null}
         </div>
         <div className={styles.mirror} aria-hidden>
           {`${text}\n`}
@@ -245,7 +300,10 @@ const Input = ({ sessionId, draftId }: { sessionId: string | null; draftId: stri
               className={clsx(styles.toggle, thinking && styles.selected)}
               aria-label={t('thinkingSwitch')}
               aria-pressed={thinking}
-              onClick={() => setThinking(!thinking)}
+              onClick={() => {
+                triggerHaptic('light')
+                setThinking(!thinking)
+              }}
             >
               <IconThinkOutline14 />
               <span>{t('thinkingSwitch')}</span>
@@ -257,7 +315,10 @@ const Input = ({ sessionId, draftId }: { sessionId: string | null; draftId: stri
               className={clsx(styles.toggle, search && styles.selected)}
               aria-label={t('search')}
               aria-pressed={search}
-              onClick={() => setSearch(!search)}
+              onClick={() => {
+                triggerHaptic('light')
+                setSearch(!search)
+              }}
             >
               <IconGlobeLanguageOutline14 />
               <span>{t('search')}</span>
@@ -270,12 +331,41 @@ const Input = ({ sessionId, draftId }: { sessionId: string | null; draftId: stri
               type="button"
               className={styles.roundButton}
               aria-label={t('uploadFile')}
+              aria-haspopup="dialog"
+              aria-expanded={sheetOpen}
               disabled={importingHistory || voiceBusy}
-              onClick={() => ensureApiKey() && fileInputRef.current?.click()}
+              onClick={() => {
+                if (ensureApiKey()) {
+                  triggerHaptic('light')
+                  setSheetOpen(true)
+                }
+              }}
             >
               <span className={styles.plus} aria-hidden="true" />
             </button>
           </Tooltip>
+          <input
+            ref={galleryInputRef}
+            type="file"
+            multiple
+            hidden
+            accept="image/*"
+            onChange={(event) => {
+              void acceptFiles(Array.from(event.target.files ?? []))
+              event.target.value = ''
+            }}
+          />
+          <input
+            ref={cameraInputRef}
+            type="file"
+            hidden
+            accept="image/*"
+            capture="environment"
+            onChange={(event) => {
+              void acceptFiles(Array.from(event.target.files ?? []))
+              event.target.value = ''
+            }}
+          />
           <input
             ref={fileInputRef}
             type="file"
@@ -283,19 +373,24 @@ const Input = ({ sessionId, draftId }: { sessionId: string | null; draftId: stri
             hidden
             accept={ACCEPT}
             onChange={(event) => {
-              acceptFiles(Array.from(event.target.files ?? []))
+              void acceptFiles(Array.from(event.target.files ?? []))
               event.target.value = ''
             }}
           />
           <Tooltip content={micLabel}>
             <button
               type="button"
-              className={clsx(styles.roundButton, voiceBusy && styles.activeMic)}
+              className={clsx(
+                styles.roundButton,
+                voiceBusy && styles.activeMic,
+                cancellingVoice && styles.cancellingMic
+              )}
               aria-label={micLabel}
               data-no-sider-swipe=""
               disabled={importingHistory}
               onContextMenu={(event) => event.preventDefault()}
               onPointerDown={(event) => press.begin(event, !voiceBusy)}
+              onPointerMove={press.onPointerMove}
               onPointerUp={press.onPointerUp}
               onPointerCancel={press.onPointerCancel}
               onLostPointerCapture={press.onLostPointerCapture}
@@ -313,7 +408,9 @@ const Input = ({ sessionId, draftId }: { sessionId: string | null; draftId: stri
                 }
               }}
             >
-              {recording ? (
+              {cancellingVoice ? (
+                <IconCloseOutline16 />
+              ) : recording ? (
                 <IconStopFill16 />
               ) : voiceBusy ? (
                 <IconCloseOutline16 />
@@ -347,6 +444,16 @@ const Input = ({ sessionId, draftId }: { sessionId: string | null; draftId: stri
           ) : null}
         </div>
       </div>
+      <AttachmentSheet
+        open={sheetOpen}
+        onClose={() => setSheetOpen(false)}
+        onPickGallery={pickGallery}
+        onPickCamera={pickCamera}
+        onPickFile={pickFile}
+        onAddClipboardFile={(file) => {
+          void acceptFiles([file])
+        }}
+      />
       {dragging ? <DragMask /> : null}
     </div>
   )

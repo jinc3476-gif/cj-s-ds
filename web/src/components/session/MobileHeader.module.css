@@ -1,22 +1,100 @@
 .header {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
   flex-shrink: 0;
   box-sizing: border-box;
-  height: 60px;
-  padding: 12px 8px 4px;
+  min-height: calc(50px + max(12px, env(safe-area-inset-top)));
+  padding: max(12px, env(safe-area-inset-top)) 8px 6px;
+  background: var(--dsw-alias-bg-base);
 }
 
-.title {
+.left {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.center {
   flex: 1;
   min-width: 0;
-  margin: 0 4px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+
+  & > span {
+    max-width: 100%;
+    min-width: 0;
+  }
+}
+
+.brandTitle {
+  max-width: 100%;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
-  font: var(--dsw-font-s-strong-14);
+  font-size: 16px;
+  line-height: 22px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
   color: var(--dsw-alias-label-primary);
+}
+
+.titleTrigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  max-width: 100%;
+  padding: 2px 8px;
+  border: none;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  cursor: pointer;
+  user-select: none;
+  outline: none;
+  transition: background-color var(--ds-transition-duration) var(--ds-ease-in-out);
+
+  &:hover,
+  &.titleTriggerOpen {
+    background-color: var(--dsw-alias-interactive-bg-hover);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--dsw-alias-brand-primary);
+    outline-offset: 1px;
+  }
+}
+
+.titleText {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 15px;
+  line-height: 21px;
+  font-weight: 600;
+}
+
+.titleChevron {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  color: var(--dsw-alias-label-tertiary);
+  transition: transform var(--ds-transition-duration) var(--ds-ease-in-out);
+
+  svg {
+    width: 12px;
+    height: 12px;
+  }
+}
+
+.titleChevronOpen {
+  transform: rotate(180deg);
 }
 
 .actions {

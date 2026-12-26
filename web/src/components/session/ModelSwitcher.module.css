@@ -39,6 +39,30 @@
   font-size: 12px;
 }
 
+.subtle {
+  max-width: 148px;
+  height: 20px;
+  padding: 0 6px;
+  gap: 2px;
+  border-color: transparent;
+  background-color: transparent;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 16px;
+
+  &:hover,
+  &.open {
+    background-color: var(--dsw-alias-interactive-bg-hover);
+    color: var(--dsw-alias-label-primary);
+  }
+
+  .chevron svg {
+    width: 11px;
+    height: 11px;
+  }
+}
+
 .triggerText {
   min-width: 0;
   overflow: hidden;

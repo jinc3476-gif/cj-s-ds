@@ -3,8 +3,9 @@ import type { Recording } from './recorder.js'
 
 type RecorderEvent = {
   id: string
-  state: 'recording' | 'data' | 'result' | 'error' | 'cancelled'
+  state: 'recording' | 'data' | 'level' | 'result' | 'error' | 'cancelled'
   data?: string
+  level?: number
   error?: 'permission' | 'failed'
   limited?: boolean
 }
@@ -17,7 +18,8 @@ export const supportsNativeRecording = () => Boolean(
 
 export const startNativeRecording = (
   onLimit: () => void,
-  signal: AbortSignal
+  signal: AbortSignal,
+  onLevel?: (level: number) => void
 ): Promise<Recording> => new Promise((resolve, reject) => {
   const bridge = window.AndroidBridge
   if (!bridge?.startNativeRecording || !bridge.stopNativeRecording || !bridge.cancelNativeRecording) {
@@ -71,6 +73,8 @@ export const startNativeRecording = (
           resolveAudio(null)
         },
       })
+    } else if (detail.state === 'level' && typeof detail.level === 'number') {
+      onLevel?.(Math.max(0, Math.min(1, detail.level)))
     } else if (detail.state === 'data' && detail.data) {
       const binary = atob(detail.data)
       chunks.push(Uint8Array.from(binary, (char) => char.charCodeAt(0)).buffer as ArrayBuffer)
