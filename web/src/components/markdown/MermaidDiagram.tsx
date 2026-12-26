@@ -1,7 +1,23 @@
 import { useTranslate } from '../../i18n/index.js'
 import { memo, useEffect, useRef, useState } from 'react'
 import { useTheme } from '../../app/theme.js'
+import { triggerHaptic } from '../../services/haptics.js'
 import { renderMermaid } from '../../services/markdown/mermaid.js'
+import { Tooltip } from '../base/Tooltip.js'
+import { openArtifactPreview } from './ArtifactPreview.js'
+import styles from './ArtifactPreview.module.css'
+
+const IconExpand14 = () => (
+  <svg width={14} height={14} viewBox="0 0 14 14" fill="none" aria-hidden="true">
+    <path
+      d="M8.75 2H12V5.25M12 2L8.25 5.75M5.25 12H2V8.75M2 12L5.75 8.25"
+      stroke="currentColor"
+      strokeWidth={1.4}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+  </svg>
+)
 
 /** 流式绘制最新内容、保留上次有效图；回答结束后才显示渲染错误。 */
 export const MermaidDiagram = memo(function MermaidDiagram({
@@ -88,5 +104,28 @@ export const MermaidDiagram = memo(function MermaidDiagram({
     )
   }
 
-  return <div className="md-mermaid-diagram" dangerouslySetInnerHTML={{ __html: result.svg }} />
+  const handleOpenPreview = () => {
+    triggerHaptic('light')
+    openArtifactPreview(latestCodeRef.current, 'mermaid')
+  }
+
+  return (
+    <div className={styles.mermaidWrapper}>
+      <Tooltip content={t('codePreview')} placement="top">
+        <button
+          type="button"
+          className={styles.mermaidExpandButton}
+          aria-label={t('codePreview')}
+          onClick={handleOpenPreview}
+        >
+          <IconExpand14 />
+        </button>
+      </Tooltip>
+      <div
+        className="md-mermaid-diagram"
+        onDoubleClick={handleOpenPreview}
+        dangerouslySetInnerHTML={{ __html: result.svg }}
+      />
+    </div>
+  )
 })
