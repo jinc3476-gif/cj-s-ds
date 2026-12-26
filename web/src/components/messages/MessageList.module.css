@@ -38,10 +38,17 @@
 
 .messageItem {
   border-radius: 14px;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 120px;
   transition: background-color 0.4s ease, box-shadow 0.4s ease;
 }
 
+.messageVisible {
+  content-visibility: visible;
+}
+
 .messageHighlighted {
+  content-visibility: visible;
   background-color: rgba(78, 103, 237, 0.1);
   box-shadow: 0 0 0 4px rgba(78, 103, 237, 0.12);
 

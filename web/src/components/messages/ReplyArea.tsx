@@ -1,10 +1,9 @@
 import { useTranslate } from '../../i18n/index.js'
 import clsx from 'clsx'
-import { memo, useEffect, useState, type ReactNode } from 'react'
+import { memo, useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   IconBrowseOutline16,
   IconBrowseWarningOutline16,
-  IconChevronDownOutline14,
   IconChevronRightOutline14,
   IconCheckedOutline14,
   IconCloseFill14,
@@ -14,6 +13,8 @@ import {
   IconSearchWarningOutline16,
   IconThinkOutline16,
 } from '../base/icons.js'
+import { triggerHaptic } from '../../services/haptics.js'
+import { useSettings } from '../../services/settings.js'
 import type { AssistantMessage } from '../../services/chat/types.js'
 import {
   getAreaTitle,
@@ -65,9 +66,43 @@ export const ReplyArea = memo(function ReplyArea({
   hasResponse: boolean
 }) {
   useTranslate()
-  const [open, setOpen] = useState(true)
+  const autoCollapseThinking = useSettings((state) => state.autoCollapseThinking)
+  // 历史已完成消息默认折叠；流式思考期间展开，若重进时已在输出正文且开启自动折叠则保持收起。
+  const [open, setOpen] = useState(() => streaming && !(autoCollapseThinking && hasResponse))
+  const [everOpened, setEverOpened] = useState(open)
+  const userToggledRef = useRef(false)
+  const prevHasResponseRef = useRef(hasResponse)
+  const prevStreamingRef = useRef(streaming)
   const titleActive = streaming && !hasResponse
   useTicker(titleActive, 1000)
+
+  useEffect(() => {
+    if (open) {
+      setEverOpened(true)
+    }
+  }, [open])
+
+  useEffect(() => {
+    const prevStreaming = prevStreamingRef.current
+    const prevHasResponse = prevHasResponseRef.current
+    prevStreamingRef.current = streaming
+    prevHasResponseRef.current = hasResponse
+
+    if (!prevStreaming && streaming && !hasResponse && !userToggledRef.current) {
+      setOpen(true)
+      return
+    }
+    if (
+      streaming &&
+      !prevHasResponse &&
+      hasResponse &&
+      autoCollapseThinking &&
+      !userToggledRef.current
+    ) {
+      setOpen(false)
+    }
+  }, [streaming, hasResponse, autoCollapseThinking])
+
   if (view.steps.length === 0 && !(message.thinking && streaming)) {
     return null
   }
@@ -75,29 +110,55 @@ export const ReplyArea = memo(function ReplyArea({
   const thinking = message.thinking ?? view.steps.some((step) => step.type === 'thinking')
   const title = thinking ? getAreaTitle(view, streaming, Date.now(), hasResponse) : null
   const stopped = !streaming && !hasResponse
+
+  const toggleOpen = () => {
+    userToggledRef.current = true
+    triggerHaptic('light')
+    setEverOpened(true)
+    setOpen((value) => !value)
+  }
+
+  const stepsContent = (
+    <div className={styles.steps}>
+      {view.steps.map((step, index) => (
+        <StepItem
+          key={stepKey(step, index)}
+          step={step}
+          message={message}
+          sources={view.sources}
+          streaming={streaming}
+          isLast={index === view.steps.length - 1}
+        />
+      ))}
+    </div>
+  )
+
   return (
     <div className={styles.area}>
       {title ? (
-        <div className={styles.title} onClick={() => setOpen((value) => !value)}>
+        <button
+          type="button"
+          className={styles.title}
+          aria-expanded={open}
+          onClick={toggleOpen}
+        >
           <span className={clsx(styles.titleIcon, stopped && styles.stoppedIcon)}>
             <IconThinkOutline16 />
           </span>
           <span className={clsx(styles.titleText, titleActive && styles.shimmer)}>{title}</span>
-          {open ? <IconChevronDownOutline14 /> : <IconChevronRightOutline14 />}
-        </div>
+          <span className={clsx(styles.chevron, open && styles.chevronOpen)}>
+            <IconChevronRightOutline14 />
+          </span>
+        </button>
       ) : null}
-      {open || !title ? (
-        <div className={styles.steps}>
-          {view.steps.map((step, index) => (
-            <StepItem
-              key={stepKey(step, index)}
-              step={step}
-              message={message}
-              sources={view.sources}
-              streaming={streaming}
-              isLast={index === view.steps.length - 1}
-            />
-          ))}
+      {!title ? (
+        stepsContent
+      ) : everOpened ? (
+        <div
+          className={clsx(styles.stepsCollapse, open && styles.stepsOpen)}
+          aria-hidden={!open}
+        >
+          <div className={styles.stepsInner}>{stepsContent}</div>
         </div>
       ) : null}
     </div>

@@ -95,9 +95,21 @@
 .actions {
   display: flex;
   align-items: center;
-  gap: 10px;
+  flex-wrap: wrap;
+  gap: 8px;
   opacity: 0;
   transition: opacity var(--ds-transition-duration) var(--ds-ease-in-out);
+}
+
+@media (hover: none) {
+  .actions {
+    opacity: 0.82;
+  }
+
+  .actions:active,
+  .actions:focus-within {
+    opacity: 1;
+  }
 }
 
 .alwaysShow {

@@ -13,6 +13,8 @@ import {
   useChatStore,
 } from '../../services/chat/store.js'
 import type { Message, Session } from '../../services/chat/types.js'
+import { triggerHaptic } from '../../services/haptics.js'
+import { MessageErrorBoundary } from '../base/ErrorBoundary.js'
 import { IconChevronDownOutline14 } from '../base/icons.js'
 import { closeSearchPanel } from '../search/searchPanelState.js'
 import { AssistantMessage } from './AssistantMessage.js'
@@ -39,6 +41,8 @@ const getUploadRetryId = (messages: Message[], streaming: boolean) => {
 const STICKY_THRESHOLD = 40
 /** 距底部超过该值时展示「回到底部」悬浮按钮 */
 const JUMP_BUTTON_THRESHOLD = 120
+/** 显著向上位移阈值：过滤流式排版子像素抖动，避免误断底部跟随 */
+const UNSTICK_UPWARD_DELTA = 8
 const EMPTY_VERSIONS: MessageVersions = { ids: [], index: -1 }
 const SEARCH_HIGHLIGHT_NAME = 'quovia-search-hit'
 
@@ -96,6 +100,11 @@ export const MessageList = ({
   const contentRef = useRef<HTMLDivElement>(null)
   const stickyRef = useRef(true)
   const scrollTopRef = useRef(0)
+  const scrollHeightRef = useRef(0)
+  const userInteractingRef = useRef(false)
+  const userDraggedRef = useRef(false)
+  const touchStartYRef = useRef<number | null>(null)
+  const interactionTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const restoreScrollRef = useRef<{ messageId: string; top: number } | null>(null)
   const [showScrollButton, setShowScrollButton] = useState(false)
   const [highlightedId, setHighlightedId] = useState<string | null>(null)
@@ -124,6 +133,7 @@ export const MessageList = ({
     if (el && stickyRef.current) {
       el.scrollTop = el.scrollHeight
       scrollTopRef.current = el.scrollTop
+      scrollHeightRef.current = el.scrollHeight
       setShowScrollButton(false)
     }
   }, [])
@@ -133,6 +143,10 @@ export const MessageList = ({
       return
     }
     stickyRef.current = true
+    userInteractingRef.current = false
+    userDraggedRef.current = false
+    clearTimeout(interactionTimerRef.current)
+    triggerHaptic('light')
     el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' })
     setShowScrollButton(false)
   }, [])
@@ -235,67 +249,161 @@ export const MessageList = ({
       scrollToBottom()
     } else {
       el.scrollTop = scrollTopRef.current
+      scrollHeightRef.current = el.scrollHeight
       updateScrollButton()
     }
-    const onScroll = () => {
-      const distance = el.scrollHeight - el.scrollTop - el.clientHeight
-      const nearBottom = distance < STICKY_THRESHOLD
-      // 仅在用户向上滚动时停止跟随底部，布局或内容增高时保持跟随状态。
-      if (nearBottom) {
-        stickyRef.current = true
-      } else if (el.scrollTop < scrollTopRef.current) {
+
+    const markUserInteracting = (durationMs: number) => {
+      userInteractingRef.current = true
+      clearTimeout(interactionTimerRef.current)
+      interactionTimerRef.current = setTimeout(() => {
+        userInteractingRef.current = false
+        userDraggedRef.current = false
+      }, durationMs)
+    }
+
+    const onWheel = (event: WheelEvent) => {
+      userDraggedRef.current = true
+      markUserInteracting(320)
+      if (event.deltaY < 0 && el.scrollHeight > el.clientHeight) {
         stickyRef.current = false
       }
-      scrollTopRef.current = el.scrollTop
+    }
+
+    const onTouchStart = (event: TouchEvent) => {
+      touchStartYRef.current = event.touches[0]?.clientY ?? null
+      userInteractingRef.current = true
+      userDraggedRef.current = false
+      clearTimeout(interactionTimerRef.current)
+    }
+
+    const onTouchMove = (event: TouchEvent) => {
+      const startY = touchStartYRef.current
+      const currentY = event.touches[0]?.clientY
+      if (startY === null || currentY === undefined) {
+        return
+      }
+      const deltaY = currentY - startY
+      if (Math.abs(deltaY) > 4) {
+        userDraggedRef.current = true
+      }
+      if (deltaY > UNSTICK_UPWARD_DELTA) {
+        stickyRef.current = false
+      }
+    }
+
+    const onTouchEnd = () => {
+      touchStartYRef.current = null
+      markUserInteracting(450)
+    }
+
+    const onPointerDown = (event: PointerEvent) => {
+      // 仅在桌面端直接拖拽滚动条时视为滚动交互，避免普通点击按钮误断跟随。
+      if (event.pointerType === 'mouse' && event.target === el) {
+        userDraggedRef.current = true
+        markUserInteracting(1200)
+      }
+    }
+
+    const onScroll = () => {
+      const currentTop = el.scrollTop
+      const currentHeight = el.scrollHeight
+      const distance = currentHeight - currentTop - el.clientHeight
+      const nearBottom = distance < STICKY_THRESHOLD
+      const upwardDelta = scrollTopRef.current - currentTop
+      const contentShrank = currentHeight < scrollHeightRef.current
+
+      if (nearBottom) {
+        if (upwardDelta <= UNSTICK_UPWARD_DELTA) {
+          stickyRef.current = true
+        }
+      } else if (
+        (userInteractingRef.current && upwardDelta > 2) ||
+        (userInteractingRef.current && userDraggedRef.current && distance > STICKY_THRESHOLD) ||
+        (upwardDelta > UNSTICK_UPWARD_DELTA && !contentShrank)
+      ) {
+        stickyRef.current = false
+      }
+
+      scrollTopRef.current = currentTop
+      scrollHeightRef.current = currentHeight
       setShowScrollButton(distance > JUMP_BUTTON_THRESHOLD)
     }
+
     el.addEventListener('scroll', onScroll, { passive: true })
-    return () => el.removeEventListener('scroll', onScroll)
+    el.addEventListener('wheel', onWheel, { passive: true })
+    el.addEventListener('touchstart', onTouchStart, { passive: true })
+    el.addEventListener('touchmove', onTouchMove, { passive: true })
+    el.addEventListener('touchend', onTouchEnd, { passive: true })
+    el.addEventListener('touchcancel', onTouchEnd, { passive: true })
+    el.addEventListener('pointerdown', onPointerDown, { passive: true })
+    return () => {
+      el.removeEventListener('scroll', onScroll)
+      el.removeEventListener('wheel', onWheel)
+      el.removeEventListener('touchstart', onTouchStart)
+      el.removeEventListener('touchmove', onTouchMove)
+      el.removeEventListener('touchend', onTouchEnd)
+      el.removeEventListener('touchcancel', onTouchEnd)
+      el.removeEventListener('pointerdown', onPointerDown)
+      clearTimeout(interactionTimerRef.current)
+    }
   }, [isMobile, scrollToBottom, updateScrollButton])
 
   const lastIndex = messages.length - 1
   const uploadRetryId = getUploadRetryId(messages, streaming)
+  const jumpMessageId = jumpTarget?.sessionId === session.id ? jumpTarget.messageId : null
   return (
     <ScrollToBottomContext.Provider value={scrollToBottom}>
       <div ref={isMobile ? undefined : scrollRef} className={styles.container}>
         <div ref={isMobile ? scrollRef : undefined} className={styles.scroll}>
           <div ref={contentRef} className={styles.column}>
-            {messages.map((message, index) => (
-              <div
-                key={message.id}
-                data-message-id={message.id}
-                className={clsx(
-                  styles.messageItem,
-                  highlightedId === message.id && styles.messageHighlighted
-                )}
-              >
-                {message.role === 'user' ? (
-                  <UserMessage
-                    sessionId={session.id}
-                    message={message}
-                    retryUploadId={uploadRetryId}
-                    isFirst={index === 0}
-                    isLast={index === lastIndex || index === lastIndex - 1}
-                    busy={streaming}
-                    versions={versions.get(message.id) ?? EMPTY_VERSIONS}
-                    onSelectVersion={selectVersion}
-                  />
-                ) : (
-                  <AssistantMessage
-                    sessionId={session.id}
-                    message={message}
-                    isLast={index === lastIndex}
-                    streaming={streaming && index === lastIndex}
-                    busy={streaming}
-                    versions={versions.get(message.id) ?? EMPTY_VERSIONS}
-                    onSelectVersion={selectVersion}
-                  />
-                )}
-              </div>
-            ))}
+            {messages.map((message, index) => {
+              const isHighlighted = highlightedId === message.id
+              const keepVisible =
+                isHighlighted ||
+                message.id === jumpMessageId ||
+                (streaming && index === lastIndex) ||
+                index === lastIndex
+              return (
+                <div
+                  key={message.id}
+                  data-message-id={message.id}
+                  className={clsx(
+                    styles.messageItem,
+                    keepVisible && styles.messageVisible,
+                    isHighlighted && styles.messageHighlighted
+                  )}
+                >
+                  <MessageErrorBoundary resetKey={message.id}>
+                    {message.role === 'user' ? (
+                      <UserMessage
+                        sessionId={session.id}
+                        message={message}
+                        retryUploadId={uploadRetryId}
+                        isFirst={index === 0}
+                        isLast={index === lastIndex || index === lastIndex - 1}
+                        busy={streaming}
+                        versions={versions.get(message.id) ?? EMPTY_VERSIONS}
+                        onSelectVersion={selectVersion}
+                      />
+                    ) : (
+                      <AssistantMessage
+                        sessionId={session.id}
+                        message={message}
+                        isLast={index === lastIndex}
+                        streaming={streaming && index === lastIndex}
+                        busy={streaming}
+                        versions={versions.get(message.id) ?? EMPTY_VERSIONS}
+                        onSelectVersion={selectVersion}
+                      />
+                    )}
+                  </MessageErrorBoundary>
+                </div>
+              )
+            })}
           </div>
         </div>
-        <div className={styles.footerSlot}>
+        <div className={styles.footerSlot} data-chat-input-slot="">
           {showScrollButton ? (
             <button
               type="button"

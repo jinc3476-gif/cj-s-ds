@@ -66,6 +66,17 @@
   }
 }
 
+@media (hover: none) {
+  .actions {
+    opacity: 0.82;
+  }
+
+  .actions:active,
+  .actions:focus-within {
+    opacity: 1;
+  }
+}
+
 .alwaysShow {
   opacity: 1;
 }

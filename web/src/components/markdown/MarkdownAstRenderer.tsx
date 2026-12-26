@@ -20,7 +20,15 @@ const Html = memo(function Html({ value }: { value: string }) {
   return <span className="ds-markdown-html">{value}</span>
 })
 
-const List = memo(function List({ node, loading }: { node: ListNode; loading: boolean }) {
+const List = memo(function List({
+  node,
+  loading,
+  allowCodeAutoCollapse,
+}: {
+  node: ListNode
+  loading: boolean
+  allowCodeAutoCollapse: boolean
+}) {
   const ListTag = node.ordered ? 'ol' : 'ul'
   return (
     <ListTag start={node.ordered ? node.start || undefined : undefined}>
@@ -34,7 +42,11 @@ const List = memo(function List({ node, loading }: { node: ListNode; loading: bo
               // □ U+25A1 / ☑ U+2611
               <span className="ds-markdown-task-checkbox">{checked ? '☑  ' : '□  '}</span>
             ) : null}
-            <MarkdownBlockContentOrDefinitionContent nodes={child.children} loading={loading} />
+            <MarkdownBlockContentOrDefinitionContent
+              nodes={child.children}
+              loading={loading}
+              allowCodeAutoCollapse={allowCodeAutoCollapse}
+            />
           </li>
         )
       })}
@@ -159,9 +171,11 @@ const MarkdownBlockContentOrDefinitionContent = memo(
   function MarkdownBlockContentOrDefinitionContent({
     nodes,
     loading,
+    allowCodeAutoCollapse,
   }: {
     nodes: Array<BlockContent | DefinitionContent>
     loading: boolean
+    allowCodeAutoCollapse: boolean
   }) {
     return nodes.map((node, index) => {
       switch (node.type) {
@@ -172,7 +186,11 @@ const MarkdownBlockContentOrDefinitionContent = memo(
         case 'blockquote':
           return (
             <blockquote key={index}>
-              <MarkdownBlockContentOrDefinitionContent nodes={node.children} loading={loading} />
+              <MarkdownBlockContentOrDefinitionContent
+                nodes={node.children}
+                loading={loading}
+                allowCodeAutoCollapse={allowCodeAutoCollapse}
+              />
             </blockquote>
           )
         case 'html':
@@ -198,12 +216,20 @@ const MarkdownBlockContentOrDefinitionContent = memo(
               code={node.value}
               infostring={node.lang || 'text'}
               loading={loading}
+              allowAutoCollapse={allowCodeAutoCollapse}
             />
           )
         case 'table':
           return <Table node={node} key={index} />
         case 'list':
-          return <List key={index} node={node} loading={loading} />
+          return (
+            <List
+              key={index}
+              node={node}
+              loading={loading}
+              allowCodeAutoCollapse={allowCodeAutoCollapse}
+            />
+          )
         default:
           // 脚注与定义已在解析时换成段落
           return null
@@ -212,15 +238,36 @@ const MarkdownBlockContentOrDefinitionContent = memo(
   }
 )
 
+/** 直接输出顶层块节点，供流式增量块复用同一个 .ds-markdown 容器，避免块间距塌陷或跳变 */
+export const MarkdownAstNodes = memo(function MarkdownAstNodes({
+  ast,
+  loading = false,
+  allowCodeAutoCollapse = false,
+}: {
+  ast: Root
+  loading?: boolean
+  allowCodeAutoCollapse?: boolean
+}) {
+  return (
+    <MarkdownBlockContentOrDefinitionContent
+      nodes={ast.children as Array<BlockContent | DefinitionContent>}
+      loading={loading}
+      allowCodeAutoCollapse={allowCodeAutoCollapse}
+    />
+  )
+})
+
 export const MarkdownAstRenderer = memo(function MarkdownAstRenderer({
   ast,
   onUpdate,
   className,
   loading = false,
+  allowCodeAutoCollapse = !loading,
 }: {
   ast: Root
   className?: string
   loading?: boolean
+  allowCodeAutoCollapse?: boolean
   /**
    * layoutEffect 之后触发 -> 进行页面滚动
    */
@@ -239,9 +286,10 @@ export const MarkdownAstRenderer = memo(function MarkdownAstRenderer({
         <MarkdownBlockContentOrDefinitionContent
           nodes={ast.children as Array<BlockContent | DefinitionContent>}
           loading={loading}
+          allowCodeAutoCollapse={allowCodeAutoCollapse}
         />
       </div>
     ),
-    [className, ast.children, loading]
+    [className, ast.children, loading, allowCodeAutoCollapse]
   )
 })

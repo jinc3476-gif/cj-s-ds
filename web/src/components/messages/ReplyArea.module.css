@@ -3,10 +3,15 @@
 }
 
 .title {
-  display: flex;
+  display: inline-flex;
   align-items: center;
   height: 34px;
   margin-bottom: 2px;
+  padding: 0;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  font: inherit;
   color: var(--dsw-alias-label-secondary);
   cursor: pointer;
   user-select: none;
@@ -15,6 +20,47 @@
   &:hover {
     color: var(--dsw-alias-label-primary);
   }
+
+  &:focus-visible {
+    outline: 2px solid var(--dsw-alias-brand-primary);
+    outline-offset: 2px;
+  }
+}
+
+.chevron {
+  display: inline-flex;
+  align-items: center;
+  transition: transform 0.22s var(--ds-ease-in-out);
+}
+
+.chevronOpen {
+  transform: rotate(90deg);
+}
+
+.stepsCollapse {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    grid-template-rows 0.24s var(--ds-ease-in-out),
+    opacity 0.2s var(--ds-ease-in-out),
+    visibility 0s linear 0.24s;
+}
+
+.stepsOpen {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  visibility: visible;
+  transition:
+    grid-template-rows 0.24s var(--ds-ease-in-out),
+    opacity 0.2s var(--ds-ease-in-out),
+    visibility 0s linear 0s;
+}
+
+.stepsInner {
+  overflow: hidden;
+  min-height: 0;
 }
 
 .titleIcon {
