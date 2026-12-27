@@ -1,6 +1,7 @@
 import clsx from 'clsx'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { registerBackHandler } from '../../app/android.js'
 import { isTranslationKey, useTranslate, type TranslationParams } from '../../i18n/index.js'
 import { getModelContextWindow } from '../../services/api/types.js'
 import {
@@ -301,6 +302,16 @@ export const SessionStatsBar = ({ session }: { session: Session }) => {
   >(open && hasContent, { align: 'center', offset: 6 })
   useDismiss(open && hasContent, [anchorRef, floatingRef], () => setOpen(false))
 
+  useEffect(() => {
+    if (!open || !hasContent) {
+      return
+    }
+    return registerBackHandler(() => {
+      setOpen(false)
+      return true
+    })
+  }, [open, hasContent])
+
   if (!hasContent) {
     return null
   }
@@ -462,21 +473,7 @@ export const SessionStatsBar = ({ session }: { session: Session }) => {
                   <div className={styles.row}>
                     <span className={styles.label}>{t('balanceTitle')}</span>
                     <span className={styles.balanceRight}>
-                      {projectContext ? (
-          <span
-            className={clsx(styles.metric, styles.projectMetric)}
-            title={projectContext.fullSummary}
-          >
-            <span className={styles.icon} aria-hidden="true">
-              <LayersIcon />
-            </span>
-            <span>
-              {pt('projectContextActive')}
-              {projectContext.knowledgeCount > 0 ? ` · ${projectContext.knowledgeCount}` : ''}
-            </span>
-          </span>
-        ) : null}
-        {primaryBalance ? (
+                      {primaryBalance ? (
                         <span
                           className={clsx(
                             styles.value,

@@ -1,5 +1,20 @@
 [
   {
+    "version": "0.2.1",
+    "zh-CN": [
+      "修复 Android 端对话触发 DeepSeek 400（unknown platform 'Android'）报错的问题：请求平台标识修正为标准 'App'，并自动兼容修复 0.2.0 已落盘的历史消息快照。",
+      "优化「添加附件」底部抽屉布局：将「高清压缩 / 原图发送」切换移至三大操作卡片上方彻底杜绝误触手机底部导航栏，补足抽屉底部安全留白，修复「文档与文件」副标题截断问题。",
+      "提升全部 8 套主题浮层与菜单毛玻璃不透明度至 0.95–0.96，杜绝底层报错文字透字干扰；修复全局通配样式误伤全屏媒体查看器、上传缩略图与 AMOLED 侧栏列表的问题。",
+      "全应用移动端细节与防误触普查修复：移除状态栏明细中账户余额行重复的项目上下文徽章；菜单、下拉选择框与统计浮层统一接入 Android 返回键栈；为 PDF 翻页栏、图片预览底栏、沙盒预览底栏、侧栏底部与设置页补足安全留白；输入框草稿附件支持发送前预览并放大触屏删除热区，增高移动端模型切换热区，修复项目编辑弹窗强弹键盘与查找栏开启时的 PDF 导出裁切问题。"
+    ],
+    "en-US": [
+      "Fixed DeepSeek 400 error (unknown platform 'Android') on Android devices by sending the canonical 'App' platform value and auto-healing stored 0.2.0 snapshots on retry or continuation.",
+      "Redesigned the Attachment bottom sheet: moved the HD Compress / Original toggle above the 3 action cards to prevent accidental taps on the system navigation bar, added generous bottom clearance, and fixed card subtitle truncation.",
+      "Raised frosted Acrylic surface/menu opacity to 0.95–0.96 across all 8 themes to prevent text bleed-through, and scoped global CSS rules so fullscreen MediaViewer, upload overlays, and AMOLED lists are never mis-styled.",
+      "Full mobile UX & ergonomics polish: removed duplicate project context badge in the balance row of SessionStatsBar, wired Android back-button dismissal for menus, selects, and popovers, added bottom safe-area buffers across PDF/image/artifact/sidebar/settings views, added pre-send draft attachment preview with larger touch delete targets, increased mobile model switcher tap height, prevented forced keyboard popups when editing projects, and fixed print-to-PDF clipping when in-chat search is open."
+    ]
+  },
+  {
     "version": "0.2.0",
     "zh-CN": [
       "全新「主题工作坊」上线：内置 8 套通过 WCAG AA 对比度校准的双极（日/夜自适应）高端主题（纯净经典、暖纸书卷、极简曜石、AMOLED 纯黑极夜、Catppuccin、Rosé Pine、Nord Frost、Tokyo Night），支持 Fluent 轻盈毛玻璃与紧凑密度切换，并实时同步 Android 状态栏、导航栏与冷启动底色。",

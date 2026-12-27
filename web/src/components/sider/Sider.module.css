@@ -616,7 +616,7 @@
 
   .bottom {
     height: auto;
-    padding: 12px 0;
+    padding: 12px 0 max(22px, calc(env(safe-area-inset-bottom, 0px) + 14px));
   }
 
   .settings {

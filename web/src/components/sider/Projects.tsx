@@ -1,5 +1,6 @@
 import clsx from 'clsx'
 import { useCallback, useEffect, useRef, useState, type DragEvent } from 'react'
+import { useIsMobile } from '../../app/viewport.js'
 import {
   isTranslationKey,
   useTranslate,
@@ -212,6 +213,7 @@ const ProjectWorkspaceModal = ({
 }) => {
   const t = useTranslate()
   const pt = useProjectTranslate()
+  const isMobile = useIsMobile()
   const uploadTasks = useUploads((state) => state.tasks)
 
   const [name, setName] = useState(initial.name ?? '')
@@ -342,10 +344,15 @@ const ProjectWorkspaceModal = ({
       })
       const target = resolvedFiles.find((item) => item.id === file.id) ?? file
       const blobOverride = pendingBlobsRef.current.get(file.id)
+      const blobMap =
+        pendingBlobsRef.current.size > 0
+          ? Object.fromEntries(pendingBlobsRef.current.entries())
+          : undefined
       openMediaViewer({
         file: target,
         siblings: resolvedFiles,
         ...(blobOverride ? { blobOverride } : {}),
+        ...(blobMap ? { blobMap } : {}),
       })
     },
     [files]
@@ -440,7 +447,7 @@ const ProjectWorkspaceModal = ({
           <input
             id="quovia-project-name"
             className={styles.textInput}
-            autoFocus
+            autoFocus={!isMobile || !initial.id}
             maxLength={PROJECT_MAX_NAME_LENGTH}
             value={name}
             onChange={(event) => setName(event.target.value)}

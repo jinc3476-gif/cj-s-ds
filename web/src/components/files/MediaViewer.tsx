@@ -52,6 +52,8 @@ export type MediaViewerTarget = {
   file: FileAttachment
   siblings?: FileAttachment[]
   blobOverride?: Blob
+  /** 尚未写入 IndexedDB 的多文件本地原件映射（草稿/项目编辑多图左右滑动） */
+  blobMap?: Record<string, Blob>
 }
 
 type MediaViewerState = {
@@ -61,6 +63,7 @@ type MediaViewerState = {
   index: number
   blobOverride: Blob | null
   blobOverrideFileId: string | null
+  blobMap: Record<string, Blob> | null
 }
 
 const initialState: MediaViewerState = {
@@ -70,6 +73,7 @@ const initialState: MediaViewerState = {
   index: 0,
   blobOverride: null,
   blobOverrideFileId: null,
+  blobMap: null,
 }
 
 const useMediaViewerStore = create<MediaViewerState>(() => initialState)
@@ -481,6 +485,7 @@ export const openMediaViewer = (target: MediaViewerTarget): void => {
     index,
     blobOverride: target.blobOverride ?? null,
     blobOverrideFileId: target.blobOverride ? target.file.id : null,
+    blobMap: target.blobMap ?? null,
   })
 }
 
@@ -2188,9 +2193,17 @@ export const MediaViewerHost = () => {
   const file = useMediaViewerStore((state) => state.file)
   const gallery = useMediaViewerStore((state) => state.gallery)
   const index = useMediaViewerStore((state) => state.index)
-  const blobOverride = useMediaViewerStore((state) =>
-    state.file && state.blobOverrideFileId === state.file.id ? state.blobOverride : null
-  )
+  const blobOverride = useMediaViewerStore((state) => {
+    if (!state.file) {
+      return null
+    }
+    if (state.blobOverrideFileId === state.file.id && state.blobOverride) {
+      return state.blobOverride
+    }
+    return state.blobMap && Object.hasOwn(state.blobMap, state.file.id)
+      ? state.blobMap[state.file.id]
+      : null
+  })
 
   const loaded = useActiveBlob(open ? file : null, blobOverride)
 

@@ -1,6 +1,7 @@
 import clsx from 'clsx'
-import { useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
+import { registerBackHandler } from '../../app/android.js'
 import { useAnchoredPosition, useDismiss } from './anchored.js'
 import styles from './Menu.module.css'
 
@@ -28,6 +29,16 @@ export const Menu = ({
     { align: 'start', alignOffset: -5, offset: 4 }
   )
   useDismiss(open, [anchorRef, floatingRef], close)
+
+  useEffect(() => {
+    if (!open) {
+      return
+    }
+    return registerBackHandler(() => {
+      setOpen(false)
+      return true
+    })
+  }, [open])
 
   return (
     <>

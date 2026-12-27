@@ -1,15 +1,26 @@
 import clsx from 'clsx'
-import { memo } from 'react'
+import { memo, useMemo } from 'react'
 import { useTranslate } from '../../i18n/index.js'
-import { useUploads, type UploadTask } from '../../services/attachments.js'
+import { resolveMimeType, useUploads, type UploadTask } from '../../services/attachments.js'
 import type { DraftAttachment } from '../../services/chat/drafts.js'
+import type { FileAttachment } from '../../services/chat/types.js'
 import { triggerHaptic } from '../../services/haptics.js'
 import { IconCloseFill14, IconRefreshOutline16 } from '../base/icons.js'
 import { Tooltip } from '../base/Tooltip.js'
 import { FileCard } from '../files/FileCard.js'
+import { openMediaViewer } from '../files/MediaViewer.js'
 import styles from './ChatInput.module.css'
 
 const UPLOADING: UploadTask = { status: 'uploading' }
+
+const toFileAttachment = (item: DraftAttachment): FileAttachment => ({
+  id: item.id,
+  serverId: null,
+  name: item.file.name,
+  size: item.file.size,
+  isImage: item.isImage,
+  mimeType: resolveMimeType(item.file),
+})
 
 /** 列表只随草稿附件变化更新；每张卡片独立订阅自己的上传状态。 */
 export const DraftAttachments = memo(function DraftAttachments({
@@ -21,15 +32,27 @@ export const DraftAttachments = memo(function DraftAttachments({
   onRetry: (id: string) => void
   onRemove: (id: string) => void
 }) {
+  const { siblings, blobMap } = useMemo(() => {
+    const attachments = items.map(toFileAttachment)
+    const map: Record<string, Blob> = {}
+    for (const item of items) {
+      map[item.id] = item.file
+    }
+    return { siblings: attachments, blobMap: map }
+  }, [items])
+
   if (items.length === 0) {
     return null
   }
   return (
     <div className={styles.attachments}>
-      {items.map((item) => (
+      {items.map((item, index) => (
         <AttachmentItem
           key={item.id}
           item={item}
+          attachment={siblings[index]}
+          siblings={siblings}
+          blobMap={blobMap}
           onRetry={() => onRetry(item.id)}
           onRemove={() => onRemove(item.id)}
         />
@@ -38,13 +61,19 @@ export const DraftAttachments = memo(function DraftAttachments({
   )
 })
 
-/** 输入框里的文件：图片显示缩略图，其余显示文件卡片 */
+/** 输入框里的文件：图片显示缩略图，其余显示文件卡片，发送前点击即可在 MediaViewer 预览 */
 const AttachmentItem = ({
   item,
+  attachment,
+  siblings,
+  blobMap,
   onRetry,
   onRemove,
 }: {
   item: DraftAttachment
+  attachment: FileAttachment
+  siblings: FileAttachment[]
+  blobMap: Record<string, Blob>
   onRetry: () => void
   onRemove: () => void
 }) => {
@@ -62,12 +91,28 @@ const AttachmentItem = ({
     triggerHaptic('light')
     onRemove()
   }
+  const handlePreview = () => {
+    triggerHaptic('light')
+    openMediaViewer({
+      file: attachment,
+      siblings,
+      blobOverride: item.file,
+      blobMap,
+    })
+  }
   return item.previewUrl ? (
     <div
       className={clsx(styles.attachment, failed && styles.attachmentFailed)}
       title={error ?? item.file.name}
     >
-      <img src={item.previewUrl} alt={item.file.name} />
+      <button
+        type="button"
+        className={styles.attachmentPreviewBtn}
+        aria-label={item.file.name}
+        onClick={handlePreview}
+      >
+        <img src={item.previewUrl} alt={item.file.name} />
+      </button>
       {status === 'uploading' ? <div className={styles.uploading} /> : null}
       {failed && retry ? (
         <Tooltip content={retryLabel}>
@@ -99,6 +144,7 @@ const AttachmentItem = ({
       error={error}
       onRetry={retry}
       onRemove={handleRemove}
+      onOpen={handlePreview}
     />
   )
 }

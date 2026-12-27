@@ -1,6 +1,4 @@
 import clsx from 'clsx'
-import { useEffect, useRef } from 'react'
-import { registerBackHandler } from '../../app/android.js'
 import {
   IconChevronDownOutline14,
   IconCopyOutline16,
@@ -70,39 +68,24 @@ const TitleMenuTrigger = ({
   open: boolean
   toggle: () => void
   ariaLabel: string
-}) => {
-  const toggleRef = useRef(toggle)
-  toggleRef.current = toggle
-
-  useEffect(() => {
-    if (!open) {
-      return
-    }
-    return registerBackHandler(() => {
-      toggleRef.current()
-      return true
-    })
-  }, [open])
-
-  return (
-    <button
-      type="button"
-      className={clsx(styles.titleTrigger, open && styles.titleTriggerOpen)}
-      aria-label={ariaLabel}
-      aria-haspopup="menu"
-      aria-expanded={open}
-      onClick={() => {
-        triggerHaptic('light')
-        toggle()
-      }}
-    >
-      <span className={styles.titleText}>{title}</span>
-      <span className={clsx(styles.titleChevron, open && styles.titleChevronOpen)} aria-hidden="true">
-        <IconChevronDownOutline14 />
-      </span>
-    </button>
-  )
-}
+}) => (
+  <button
+    type="button"
+    className={clsx(styles.titleTrigger, open && styles.titleTriggerOpen)}
+    aria-label={ariaLabel}
+    aria-haspopup="menu"
+    aria-expanded={open}
+    onClick={() => {
+      triggerHaptic('light')
+      toggle()
+    }}
+  >
+    <span className={styles.titleText}>{title}</span>
+    <span className={clsx(styles.titleChevron, open && styles.titleChevronOpen)} aria-hidden="true">
+      <IconChevronDownOutline14 />
+    </span>
+  </button>
+)
 
 /**
  * 移动端三段式高呼吸感顶栏：

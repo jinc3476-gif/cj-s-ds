@@ -433,6 +433,37 @@ export const AttachmentSheet = ({
           </button>
         </div>
 
+        <div className={styles.qualityRow} role="radiogroup" aria-label={t('attachCompress')}>
+          <button
+            type="button"
+            role="radio"
+            aria-checked={compress}
+            className={clsx(styles.qualityOption, compress && styles.qualityOptionActive)}
+            onClick={() => {
+              if (!compress) {
+                triggerHaptic('light')
+                setCompressUploadedImages(true)
+              }
+            }}
+          >
+            {t('attachCompress')}
+          </button>
+          <button
+            type="button"
+            role="radio"
+            aria-checked={!compress}
+            className={clsx(styles.qualityOption, !compress && styles.qualityOptionActive)}
+            onClick={() => {
+              if (compress) {
+                triggerHaptic('light')
+                setCompressUploadedImages(false)
+              }
+            }}
+          >
+            {t('attachOriginal')}
+          </button>
+        </div>
+
         {clipboardImage ? (
           <button
             type="button"
@@ -502,37 +533,6 @@ export const AttachmentSheet = ({
             </span>
             <span className={styles.cardTitle}>{t('attachFile')}</span>
             <span className={styles.cardDesc}>{t('attachFileDesc')}</span>
-          </button>
-        </div>
-
-        <div className={styles.qualityRow} role="radiogroup" aria-label={t('attachCompress')}>
-          <button
-            type="button"
-            role="radio"
-            aria-checked={compress}
-            className={clsx(styles.qualityOption, compress && styles.qualityOptionActive)}
-            onClick={() => {
-              if (!compress) {
-                triggerHaptic('light')
-                setCompressUploadedImages(true)
-              }
-            }}
-          >
-            {t('attachCompress')}
-          </button>
-          <button
-            type="button"
-            role="radio"
-            aria-checked={!compress}
-            className={clsx(styles.qualityOption, !compress && styles.qualityOptionActive)}
-            onClick={() => {
-              if (compress) {
-                triggerHaptic('light')
-                setCompressUploadedImages(false)
-              }
-            }}
-          >
-            {t('attachOriginal')}
           </button>
         </div>
       </div>

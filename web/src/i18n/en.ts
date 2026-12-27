@@ -360,7 +360,7 @@ export const en = {
   attachCamera: 'Camera',
   attachCameraDesc: 'Take a photo',
   attachFile: 'Files',
-  attachFileDesc: 'PDF, docs, code, etc.',
+  attachFileDesc: 'PDF, docs, code',
   attachClipboard: 'Paste clipboard image',
   attachCompress: 'HD compress (save data)',
   attachOriginal: 'Original quality',

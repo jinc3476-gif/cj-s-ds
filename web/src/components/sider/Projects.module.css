@@ -337,6 +337,7 @@
 .workspaceModal {
   width: min(560px, calc(100vw - 24px));
   max-height: min(86vh, 780px);
+  max-height: min(86dvh, 780px);
 }
 
 .workspaceModalMain {

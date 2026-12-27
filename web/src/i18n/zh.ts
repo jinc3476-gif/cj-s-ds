@@ -348,7 +348,7 @@ export const zh = {
   attachCamera: '拍照识图',
   attachCameraDesc: '拍摄照片上传',
   attachFile: '文档与文件',
-  attachFileDesc: 'PDF、文档、代码等',
+  attachFileDesc: 'PDF、文档、代码',
   attachClipboard: '粘贴剪贴板图片',
   attachCompress: '高清压缩（省流量）',
   attachOriginal: '原图发送',

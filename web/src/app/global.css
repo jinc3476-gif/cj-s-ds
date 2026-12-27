@@ -103,6 +103,7 @@ body.change-theme *::after {
   /* 隐藏所有交互壳层：侧栏、顶栏、状态条、输入框、回到底部按钮、消息操作栏、Toast 与弹窗遮罩 */
   header,
   aside,
+  [role='search'],
   [role='status'],
   [role='dialog'],
   [role='menu'],
@@ -148,6 +149,7 @@ body.change-theme *::after {
   #root [class*='routeTransition-'],
   #root [class*='view-'],
   div:has(> [data-chat-input-slot]),
+  div:has(> [data-chat-input-slot]) > [class*='scroll-'],
   div:has(> [data-chat-input-slot]) > div:first-child {
     position: static !important;
     inset: auto !important;
@@ -161,6 +163,7 @@ body.change-theme *::after {
     transform: none !important;
   }
 
+  div:has(> [data-chat-input-slot]) > [class*='scroll-'] > div,
   div:has(> [data-chat-input-slot]) > div:first-child > div {
     width: 100% !important;
     max-width: 100% !important;
@@ -256,8 +259,8 @@ body.change-theme *::after {
   .md-code-block {
     border: 1px solid #cbd5e1;
     border-radius: 8px;
-    break-inside: avoid;
-    page-break-inside: avoid;
+    break-inside: auto;
+    page-break-inside: auto;
   }
 
   .md-code-block-banner {
