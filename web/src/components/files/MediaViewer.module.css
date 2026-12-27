@@ -1,0 +1,895 @@
+.portal {
+  position: fixed;
+  inset: 0;
+  z-index: 1500;
+  display: flex;
+  flex-direction: column;
+  animation: viewerFadeIn 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes viewerFadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+/* ==================== 模式 A：图片全屏 Lightbox ==================== */
+
+.lightboxRoot {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  user-select: none;
+  color: #fff;
+}
+
+.lightboxBackdrop {
+  position: absolute;
+  inset: 0;
+  background-color: rgba(8, 10, 14, 0.94);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+
+.lightboxHeader {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: calc(12px + env(safe-area-inset-top, 0px)) max(16px, env(safe-area-inset-right, 0px))
+    14px max(16px, env(safe-area-inset-left, 0px));
+  background: linear-gradient(to bottom, rgba(0, 0, 0, 0.65), rgba(0, 0, 0, 0));
+}
+
+.lightboxMeta {
+  min-width: 0;
+  flex: 1;
+}
+
+.lightboxTitle {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 15px;
+  line-height: 22px;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.96);
+}
+
+.lightboxSubtitle {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+  color: rgba(255, 255, 255, 0.68);
+}
+
+.lightboxIconBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.12);
+  color: #fff;
+  cursor: pointer;
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  transition:
+    background-color 160ms ease,
+    transform 120ms ease;
+
+  &:active {
+    transform: scale(0.94);
+    background: rgba(255, 255, 255, 0.22);
+  }
+
+  @media (hover: hover) {
+    &:hover {
+      background: rgba(255, 255, 255, 0.2);
+    }
+  }
+}
+
+.imageStage {
+  position: relative;
+  z-index: 1;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  touch-action: none;
+  cursor: zoom-in;
+}
+
+.imageStageZoomed {
+  cursor: grab;
+
+  &:active {
+    cursor: grabbing;
+  }
+}
+
+.imageCanvas {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  max-width: 100%;
+  max-height: 100%;
+  will-change: transform, opacity;
+  pointer-events: none;
+}
+
+.lightboxImage {
+  display: block;
+  max-width: min(96vw, 1440px);
+  max-height: calc(100vh - 156px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+  max-height: calc(
+    100dvh - 156px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)
+  );
+  width: auto;
+  height: auto;
+  object-fit: contain;
+  border-radius: 6px;
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.45);
+  pointer-events: auto;
+}
+
+.lightboxError {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  max-width: 300px;
+  padding: 20px;
+  text-align: center;
+  font-size: 13px;
+  line-height: 20px;
+  color: rgba(255, 255, 255, 0.78);
+}
+
+.navArrow {
+  position: absolute;
+  top: 50%;
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 42px;
+  height: 42px;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 50%;
+  background: rgba(20, 22, 28, 0.56);
+  color: #fff;
+  cursor: pointer;
+  transform: translateY(-50%);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  transition:
+    background-color 160ms ease,
+    opacity 160ms ease;
+
+  &:disabled {
+    opacity: 0.25;
+    cursor: default;
+  }
+
+  @media (hover: hover) {
+    &:not(:disabled):hover {
+      background: rgba(255, 255, 255, 0.22);
+    }
+  }
+}
+
+.navArrowPrev {
+  left: max(14px, env(safe-area-inset-left, 0px));
+}
+
+.navArrowNext {
+  right: max(14px, env(safe-area-inset-right, 0px));
+}
+
+.flipX {
+  display: inline-flex;
+  transform: rotate(180deg);
+}
+
+.lightboxFooter {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  justify-content: center;
+  padding: 12px 16px calc(18px + env(safe-area-inset-bottom, 0px));
+  background: linear-gradient(to top, rgba(0, 0, 0, 0.65), rgba(0, 0, 0, 0));
+}
+
+.glassBar {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: calc(100vw - 24px);
+  padding: 6px 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(28, 30, 38, 0.72);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+}
+
+.zoomGroup {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.glassBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 36px;
+  min-width: 36px;
+  padding: 0 10px;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.94);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color 150ms ease,
+    opacity 150ms ease;
+
+  &:disabled {
+    opacity: 0.38;
+    cursor: default;
+  }
+
+  &:not(:disabled):active {
+    background: rgba(255, 255, 255, 0.18);
+  }
+
+  @media (hover: hover) {
+    &:not(:disabled):hover {
+      background: rgba(255, 255, 255, 0.14);
+    }
+  }
+}
+
+.glassPrimaryBtn {
+  padding: 0 14px;
+  background: rgba(255, 255, 255, 0.16);
+
+  &:not(:disabled):active {
+    background: rgba(255, 255, 255, 0.28);
+  }
+
+  @media (hover: hover) {
+    &:not(:disabled):hover {
+      background: rgba(255, 255, 255, 0.24);
+    }
+  }
+}
+
+.zoomReadout {
+  height: 32px;
+  min-width: 52px;
+  padding: 0 6px;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.85);
+  font: inherit;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+
+  @media (hover: hover) {
+    &:hover {
+      background: rgba(255, 255, 255, 0.12);
+    }
+  }
+}
+
+.glassDivider {
+  width: 1px;
+  height: 20px;
+  background: rgba(255, 255, 255, 0.16);
+}
+
+/* ==================== 模式 B / C / D 通用浮层与面板 ==================== */
+
+.sheetBackdrop {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  padding: 16px;
+  box-sizing: border-box;
+  background-color: rgba(0, 0, 0, 0.56);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+
+.sheetPanel {
+  display: flex;
+  flex-direction: column;
+  width: min(980px, calc(100vw - 32px));
+  height: min(86vh, 840px);
+  height: min(86dvh, 840px);
+  overflow: hidden;
+  border-radius: 20px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  background-color: var(--dsw-alias-bg-layer-2);
+  color: var(--dsw-alias-label-primary);
+  box-shadow: 0 20px 56px rgba(0, 0, 0, 0.28);
+}
+
+.pdfPanel {
+  width: min(1040px, calc(100vw - 32px));
+  height: min(90vh, 920px);
+  height: min(90dvh, 920px);
+}
+
+.sheetHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-shrink: 0;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--dsw-alias-border-l2);
+  background-color: var(--dsw-alias-bg-layer-2);
+}
+
+.sheetFileInfo {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1;
+}
+
+.sheetFileIcon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 28px;
+  height: 28px;
+}
+
+.sheetFileText {
+  min-width: 0;
+  flex: 1;
+}
+
+.sheetTitle {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 15px;
+  line-height: 21px;
+  font-weight: 600;
+  color: var(--dsw-alias-label-primary);
+}
+
+.sheetSubtitle {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  line-height: 17px;
+  font-variant-numeric: tabular-nums;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.headerActions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.sheetCloseBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  cursor: pointer;
+  transition:
+    background-color 150ms ease,
+    color 150ms ease;
+
+  &:active {
+    background-color: var(--dsw-alias-interactive-bg-active);
+    color: var(--dsw-alias-label-primary);
+  }
+
+  @media (hover: hover) {
+    &:hover {
+      background-color: var(--dsw-alias-interactive-bg-hover);
+      color: var(--dsw-alias-label-primary);
+    }
+  }
+}
+
+.sheetToolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  flex-shrink: 0;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--dsw-alias-border-l1);
+  background-color: var(--dsw-alias-markdown-code-block-banner);
+}
+
+.toolbarGroup {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.toolChip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 8px;
+  background-color: var(--dsw-alias-bg-layer-2);
+  color: var(--dsw-alias-label-secondary);
+  font: inherit;
+  font-size: 12px;
+  line-height: 18px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+  transition:
+    background-color 150ms ease,
+    color 150ms ease,
+    border-color 150ms ease;
+
+  &:disabled {
+    opacity: 0.42;
+    cursor: default;
+  }
+
+  &:not(:disabled):active {
+    background-color: var(--dsw-alias-interactive-bg-active);
+  }
+
+  @media (hover: hover) {
+    &:not(:disabled):hover {
+      background-color: var(--dsw-alias-interactive-bg-hover);
+      color: var(--dsw-alias-label-primary);
+    }
+  }
+
+  svg {
+    width: 14px;
+    height: 14px;
+    flex-shrink: 0;
+  }
+}
+
+.toolChipActive {
+  border-color: var(--dsw-alias-button-ghost-active-border);
+  background-color: var(--dsw-alias-button-ghost-active-fill);
+  color: var(--dsw-alias-brand-text);
+}
+
+/* ==================== 模式 B：代码/文本阅读区 ==================== */
+
+.codeBody {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  -webkit-overflow-scrolling: touch;
+  background-color: var(--dsw-alias-markdown-code-block);
+}
+
+.codeSurface {
+  min-height: 100%;
+  margin: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  font-family: var(--ds-font-family-code);
+  font-size: 13px;
+  line-height: 21px;
+  tab-size: 2;
+}
+
+.codeLines {
+  display: flex;
+  flex-direction: column;
+  width: max-content;
+  min-width: 100%;
+  padding: 12px 0;
+  box-sizing: border-box;
+}
+
+.codeWrap .codeLines {
+  width: 100%;
+}
+
+.codeLine {
+  display: flex;
+  align-items: flex-start;
+  width: 100%;
+}
+
+.lineNumber {
+  flex-shrink: 0;
+  width: calc(var(--line-num-ch, 3ch) + 22px);
+  box-sizing: border-box;
+  padding: 0 12px 0 10px;
+  text-align: right;
+  user-select: none;
+  font-variant-numeric: tabular-nums;
+  color: var(--dsw-alias-label-caption);
+  border-right: 1px solid var(--dsw-alias-border-l1);
+}
+
+.lineContent {
+  flex: 1;
+  min-width: 0;
+  padding: 0 16px 0 14px;
+  white-space: pre;
+  color: var(--dsw-alias-label-primary);
+}
+
+.codeWrap .lineContent,
+.codeWrap .plainPre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: normal;
+}
+
+.plainPre {
+  margin: 0;
+  padding: 14px 16px;
+  white-space: pre;
+  font: inherit;
+  color: var(--dsw-alias-label-primary);
+}
+
+/* ==================== 模式 C：PDF 预览区 ==================== */
+
+.pdfStage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: auto;
+  -webkit-overflow-scrolling: touch;
+  background-color: var(--dsw-alias-markdown-placeholder);
+}
+
+.pdfNativeViewport {
+  position: relative;
+  display: block;
+  width: 100%;
+  min-height: 100%;
+  padding: 16px 12px;
+  box-sizing: border-box;
+}
+
+.pdfPageImage {
+  display: block;
+  margin: 0 auto;
+  max-width: none;
+  height: auto;
+  border-radius: 6px;
+  background-color: #fff;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.16);
+}
+
+.pdfLoadingBadge {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 16px;
+  border-radius: 12px;
+  background: var(--dsw-alias-bg-layer-2);
+  border: 1px solid var(--dsw-alias-border-l2);
+  color: var(--dsw-alias-label-primary);
+  font-size: 13px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.16);
+}
+
+.pdfFrame {
+  flex: 1;
+  width: 100%;
+  height: 100%;
+  border: none;
+  background-color: #fff;
+}
+
+.pdfFooter {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  flex-shrink: 0;
+  padding: 10px 14px calc(10px + env(safe-area-inset-bottom, 0px));
+  border-top: 1px solid var(--dsw-alias-border-l2);
+  background-color: var(--dsw-alias-bg-layer-2);
+}
+
+.pdfPager {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.pdfPageBadge {
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--dsw-alias-label-primary);
+  white-space: nowrap;
+}
+
+.docFallbackBox {
+  margin: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  max-width: 360px;
+  padding: 28px 24px;
+  text-align: center;
+}
+
+.docHint {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 14px;
+  line-height: 21px;
+}
+
+/* ==================== 模式 D：Office / 二进制文档卡片 ==================== */
+
+.docCard {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: min(400px, calc(100vw - 32px));
+  padding: 32px 24px 24px;
+  box-sizing: border-box;
+  border-radius: 24px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  background-color: var(--dsw-alias-bg-layer-2);
+  color: var(--dsw-alias-label-primary);
+  text-align: center;
+  box-shadow: 0 20px 56px rgba(0, 0, 0, 0.28);
+}
+
+.docCardClose {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+}
+
+.docHeroIcon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 68px;
+  height: 68px;
+  margin-bottom: 16px;
+  border-radius: 20px;
+  background-color: var(--dsw-alias-markdown-placeholder);
+  border: 1px solid var(--dsw-alias-border-l1);
+
+  svg {
+    width: 38px;
+    height: 38px;
+  }
+}
+
+.docFileName {
+  max-width: 100%;
+  font-size: 16px;
+  line-height: 23px;
+  font-weight: 600;
+  word-break: break-word;
+  color: var(--dsw-alias-label-primary);
+}
+
+.docMetaRow {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.docBadge {
+  padding: 2px 8px;
+  border-radius: 6px;
+  background-color: var(--dsw-alias-markdown-tag);
+  color: var(--dsw-alias-label-secondary);
+  font-size: 11px;
+  line-height: 16px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+}
+
+.docSize {
+  font-size: 13px;
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.docDescription {
+  margin: 16px 0 20px;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.docNotice {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  width: 100%;
+  margin-top: 18px;
+  padding: 12px 14px;
+  box-sizing: border-box;
+  border-radius: 12px;
+  font-size: 13px;
+  line-height: 20px;
+  text-align: left;
+
+  svg {
+    flex-shrink: 0;
+    margin-top: 3px;
+  }
+}
+
+.docNoticeMissing {
+  color: var(--dsw-alias-state-error-primary);
+  background-color: var(--dsw-alias-interactive-bg-hover-danger);
+  border: 1px solid var(--dsw-alias-border-l1);
+}
+
+.docActions {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 100%;
+}
+
+.btnContent {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+}
+
+/* ==================== 通用状态与移动端适配 ==================== */
+
+.centerMessage {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  height: 100%;
+  min-height: 180px;
+  padding: 24px;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 13px;
+  text-align: center;
+}
+
+.spinnerLight {
+  width: 28px;
+  height: 28px;
+  box-sizing: border-box;
+  border-radius: 50%;
+  border: 2.5px solid rgba(255, 255, 255, 0.28);
+  border-top-color: #fff;
+  animation: viewerSpin 0.8s linear infinite;
+}
+
+.spinnerThemed {
+  width: 24px;
+  height: 24px;
+  box-sizing: border-box;
+  border-radius: 50%;
+  border: 2.5px solid var(--dsw-alias-border-l2);
+  border-top-color: var(--dsw-alias-brand-primary);
+  animation: viewerSpin 0.8s linear infinite;
+}
+
+.btnSpinner {
+  width: 14px;
+  height: 14px;
+  box-sizing: border-box;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.35);
+  border-top-color: #fff;
+  animation: viewerSpin 0.8s linear infinite;
+}
+
+@keyframes viewerSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (max-width: 767px) {
+  .sheetBackdrop {
+    padding: 0;
+  }
+
+  .sheetPanel,
+  .pdfPanel {
+    width: 100%;
+    height: 100%;
+    border-radius: 0;
+    border: none;
+  }
+
+  .sheetHeader {
+    padding-top: calc(12px + env(safe-area-inset-top, 0px));
+  }
+
+  .navArrow {
+    width: 36px;
+    height: 36px;
+  }
+
+  .hideOnNarrow {
+    display: none;
+  }
+}

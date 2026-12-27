@@ -30,6 +30,19 @@
 
 button.image {
   cursor: pointer;
+  transition:
+    transform 150ms var(--ds-ease-in-out),
+    border-color 150ms var(--ds-ease-in-out);
+
+  &:active {
+    transform: scale(0.97);
+  }
+
+  @media (hover: hover) {
+    &:hover {
+      border-color: var(--dsw-alias-border-l3);
+    }
+  }
 }
 
 .failedIcon {

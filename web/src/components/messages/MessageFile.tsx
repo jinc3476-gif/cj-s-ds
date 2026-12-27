@@ -4,31 +4,52 @@ import { useTranslate } from '../../i18n/index.js'
 import { useUploads } from '../../services/attachments.js'
 import { loadFile } from '../../services/chat/db.js'
 import type { FileAttachment } from '../../services/chat/types.js'
+import { triggerHaptic } from '../../services/haptics.js'
 import { IconPhotoErrorFill20, IconRefreshOutline16 } from '../base/icons.js'
 import { Tooltip } from '../base/Tooltip.js'
 import { FileCard } from '../files/FileCard.js'
+import { openMediaViewer } from '../files/MediaViewer.js'
 import styles from './MessageFile.module.css'
 
-/** 原件从 IndexedDB 读出并生成本地地址；undefined 表示加载中，null 表示原件缺失。 */
-const useFileUrl = (id: string) => {
-  const [fileUrl, setFileUrl] = useState<{ id: string; url: string | null } | null>(null)
+/** 原件从 IndexedDB 或草稿 blobOverride 生成本地地址；undefined 表示加载中，null 表示原件缺失。 */
+const useFileUrl = (id: string, blobOverride?: Blob) => {
+  const [fileUrl, setFileUrl] = useState<{
+    id: string
+    blobOverride?: Blob
+    url: string | null
+  } | null>(null)
   useEffect(() => {
     let objectUrl: string | null = null
     let cancelled = false
-    loadFile(id).then((blob) => {
-      if (!cancelled) {
-        objectUrl = blob ? URL.createObjectURL(blob) : null
-        setFileUrl({ id, url: objectUrl })
+    if (blobOverride) {
+      objectUrl = URL.createObjectURL(blobOverride)
+      setFileUrl({ id, blobOverride, url: objectUrl })
+      return () => {
+        if (objectUrl) {
+          URL.revokeObjectURL(objectUrl)
+        }
       }
-    })
+    }
+    void loadFile(id)
+      .then((blob) => {
+        if (!cancelled) {
+          objectUrl = blob ? URL.createObjectURL(blob) : null
+          setFileUrl({ id, blobOverride: undefined, url: objectUrl })
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setFileUrl({ id, blobOverride: undefined, url: null })
+        }
+      })
     return () => {
       cancelled = true
       if (objectUrl) {
         URL.revokeObjectURL(objectUrl)
       }
     }
-  }, [id])
-  return fileUrl?.id === id ? fileUrl.url : undefined
+  }, [id, blobOverride])
+  return fileUrl?.id === id && fileUrl.blobOverride === blobOverride ? fileUrl.url : undefined
 }
 
 /** 历史或失效附件的补传状态：只在还没有 serverId 时显示 */
@@ -45,18 +66,24 @@ const useUploadState = (file: FileAttachment) =>
  * 消息里的附件：
  * - 图片：纯图片显示 120×120 缩略图，与文件混排时为 64×64；上传中显示 loading 蒙层，
  *   上传失败显示品牌色描边 + 中心重试图标（可重试）或 photo-error 图标（不可重试）。
- * - 文件：显示文件卡片。
+ * - 文件：显示文件卡片；点击图片缩略图或文档卡片均在应用内 MediaViewer 打开。
  */
 export const MessageFile = ({
   file,
+  siblings,
+  blobOverride,
   onRetry,
 }: {
   file: FileAttachment
+  /** 同条消息的全部附件，用于多图 Lightbox 左右滑动切换 */
+  siblings?: FileAttachment[]
+  /** 尚未写入 IndexedDB 的原件（如草稿图片预览） */
+  blobOverride?: Blob
   /** 本条消息补传失败且可重试时提供 */
   onRetry: (() => void) | null
 }) => {
   const t = useTranslate()
-  const url = useFileUrl(file.id)
+  const url = useFileUrl(file.id, blobOverride)
   const [failedUrl, setFailedUrl] = useState<string | null>(null)
   const upload = useUploadState(file)
   const uploading = upload?.status === 'uploading'
@@ -65,6 +92,10 @@ export const MessageFile = ({
   const errorText = failed ? t(upload.error.key, upload.error.params) : undefined
 
   const retry = retryable ? onRetry : null
+  const handleOpenViewer = () => {
+    triggerHaptic('light')
+    openMediaViewer({ file, siblings, blobOverride })
+  }
 
   if (file.isImage && url !== null) {
     const preview = url ? (
@@ -134,17 +165,17 @@ export const MessageFile = ({
       )
     }
 
-    // 正常态：链接到原件
+    // 正常态：点击进入应用内图片全屏 Lightbox
     return url ? (
-      <a
+      <button
+        type="button"
         className={clsx(styles.image, styles.imageThumb)}
-        href={url}
-        target="_blank"
-        rel="noreferrer"
         title={file.name}
+        aria-label={file.name}
+        onClick={handleOpenViewer}
       >
         {preview}
-      </a>
+      </button>
     ) : (
       // 原件还没加载出来（极短暂）
       <div className={styles.image} />
@@ -158,7 +189,7 @@ export const MessageFile = ({
       status={uploading ? 'uploading' : failed ? 'error' : 'done'}
       error={errorText}
       onRetry={retry ?? undefined}
-      onOpen={url && !upload ? () => window.open(url, '_blank', 'noreferrer') : undefined}
+      onOpen={!upload ? handleOpenViewer : undefined}
     />
   )
 }
