@@ -50,6 +50,7 @@ import { showToast } from '../base/toastState.js'
 import { ApiKeyConfirm, ApiKeyField, useApiKeyEditor } from './ApiKeyField.js'
 import { closeSettings, openSettings, useSettingsDialog } from './settingsDialogState.js'
 import { fontLabels, pageTitles, SettingsHome } from './SettingsHome.js'
+import { StorageCenter } from './StorageCenter.js'
 import styles from './Settings.module.css'
 
 export const SettingsDialog = () => {
@@ -107,6 +108,32 @@ const SettingsContent = () => {
               <PersonalizationSetting />
             ) : section === 'appearance' ? (
               <AppearanceSetting />
+            ) : section === 'data' ? (
+              <div className={styles.sectionStack}>
+                <div className={styles.detail}>
+                  <ImportHistory historyImport={historyImport} disabled={historyBusy} />
+                  <ExportHistory disabled={historyBusy} />
+                  <SettingCell
+                    label={t('deleteAllSessions')}
+                    status={null}
+                    action={
+                      <Button
+                        variant="dangerOutlined"
+                        size="m"
+                        className={styles.cellButton}
+                        disabled={historyBusy}
+                        onClick={historyDelete.open}
+                      >
+                        {t('delete')}
+                      </Button>
+                    }
+                  />
+                </div>
+                <StorageCenter
+                  disabled={historyBusy}
+                  refreshKey={historyImport.revision + historyDelete.revision}
+                />
+              </div>
             ) : (
               <div className={styles.detail}>
                 {section === 'account' && (
@@ -131,27 +158,6 @@ const SettingsContent = () => {
                 {section === 'font' && <ChatFontSetting />}
                 {section === 'voice' && <TtsVoiceSetting />}
                 {section === 'location' && <LocationSetting />}
-                {section === 'data' && (
-                  <>
-                    <ImportHistory historyImport={historyImport} disabled={historyBusy} />
-                    <ExportHistory disabled={historyBusy} />
-                    <SettingCell
-                      label={t('deleteAllSessions')}
-                      status={null}
-                      action={
-                        <Button
-                          variant="dangerOutlined"
-                          size="m"
-                          className={styles.cellButton}
-                          disabled={historyBusy}
-                          onClick={historyDelete.open}
-                        >
-                          {t('delete')}
-                        </Button>
-                      }
-                    />
-                  </>
-                )}
                 {section === 'privacy' && (
                   <div className={styles.privacy}>
                     <p>{t('apiProviderNote')}</p>
@@ -509,6 +515,7 @@ const DeleteAllConfirm = ({
 const useHistoryDelete = () => {
   const [opened, setOpened] = useState(false)
   const [busy, setBusy] = useState(false)
+  const [revision, setRevision] = useState(0)
   const deleting = useRef(false)
 
   const confirm = async () => {
@@ -520,6 +527,7 @@ const useHistoryDelete = () => {
     try {
       await clearHistory()
       setOpened(false)
+      setRevision((count) => count + 1)
       showToast({ key: 'historyDeleted' })
     } catch {
       showToast({ key: 'historyDeleteFailed', type: 'error' })
@@ -532,6 +540,7 @@ const useHistoryDelete = () => {
   return {
     opened,
     busy,
+    revision,
     open: () => setOpened(true),
     cancel: () => {
       if (!deleting.current) {
@@ -945,6 +954,7 @@ const SettingCell = ({
 const useHistoryImport = () => {
   const [file, setFile] = useState<File | null>(null)
   const [busy, setBusy] = useState(false)
+  const [revision, setRevision] = useState(0)
   const [status, setStatus] = useState<Status>(null)
   const importing = useRef(false)
 
@@ -958,6 +968,7 @@ const useHistoryImport = () => {
     setStatus(null)
     try {
       const count = await importHistory(file, mode)
+      setRevision((current) => current + 1)
       setStatus({
         key:
           mode === 'merge'
@@ -977,7 +988,7 @@ const useHistoryImport = () => {
     }
   }
 
-  return { file, busy, status, select: setFile, cancel: () => setFile(null), confirm }
+  return { file, busy, revision, status, select: setFile, cancel: () => setFile(null), confirm }
 }
 
 /** 支持合并或覆盖导入历史对话 ZIP。 */
