@@ -1,6 +1,7 @@
 import { translate } from '../../i18n/index.js'
 import { copyText } from '../../utils/clipboard.js'
 import { showToast } from '../../components/base/toastState.js'
+import { saveFileSmart } from '../nativeFiles.js'
 import { getVisibleMessages, normalizeSession } from './branches.js'
 import { getReplyText } from './reply.js'
 import { loadSessionForExport, useChatStore } from './store.js'
@@ -13,16 +14,6 @@ const sanitizeFilename = (raw: string): string => {
     .trim()
     .slice(0, 64)
   return cleaned || `quovia-chat-${new Date().toISOString().slice(0, 10)}`
-}
-
-const toBase64Utf8 = (text: string): string => {
-  const bytes = new TextEncoder().encode(text)
-  let binary = ''
-  const chunk = 0x8000
-  for (let i = 0; i < bytes.length; i += chunk) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + chunk))
-  }
-  return btoa(binary)
 }
 
 /** 将单个会话的当前可见分支格式化为易读的 Markdown 文本 */
@@ -117,18 +108,17 @@ export const exportSessionMarkdown = async (sessionOrId: Session | string): Prom
     }
     const markdown = formatSessionMarkdown(resolved.session, resolved.projectName)
     const name = `${sanitizeFilename(resolved.session.title || translate('untitledChat'))}.md`
-    if (window.AndroidBridge) {
-      window.AndroidBridge.saveDownload(name, toBase64Utf8(markdown))
+    const blob = new Blob([markdown], { type: 'text/markdown;charset=utf-8' })
+    const result = await saveFileSmart(blob, name, 'text/markdown;charset=utf-8')
+    if (result.status === 'saved') {
+      showToast({ key: 'exportSuccess' })
       return true
     }
-    const blob = new Blob([markdown], { type: 'text/markdown;charset=utf-8' })
-    const url = URL.createObjectURL(blob)
-    const link = document.createElement('a')
-    link.href = url
-    link.download = name
-    link.click()
-    setTimeout(() => URL.revokeObjectURL(url), 10_000)
-    return true
+    if (result.status === 'cancelled') {
+      return false
+    }
+    showToast({ key: 'exportMarkdownFailed', type: 'error' })
+    return false
   } catch {
     showToast({ key: 'exportMarkdownFailed', type: 'error' })
     return false

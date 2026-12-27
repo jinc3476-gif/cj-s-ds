@@ -52,3 +52,235 @@ body.change-theme *::after {
     overscroll-behavior-y: none;
   }
 }
+
+@media print {
+  @page {
+    size: auto;
+    margin: 16mm 14mm;
+  }
+
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+
+  html,
+  body,
+  #root {
+    height: auto !important;
+    min-height: 0 !important;
+    max-height: none !important;
+    overflow: visible !important;
+    overscroll-behavior: auto !important;
+    background: #ffffff !important;
+    color: #111827 !important;
+    color-scheme: light !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  body,
+  body[data-ds-dark-theme] {
+    --dsw-alias-bg-base: #ffffff;
+    --dsw-alias-bg-layer-2: #ffffff;
+    --dsw-alias-bg-layer-3: #ffffff;
+    --dsw-alias-border-l1: rgba(15, 23, 42, 0.08);
+    --dsw-alias-border-l2: rgba(15, 23, 42, 0.16);
+    --dsw-alias-border-l3: rgba(15, 23, 42, 0.24);
+    --dsw-alias-label-primary: #111827;
+    --dsw-alias-label-secondary: #374151;
+    --dsw-alias-label-tertiary: #4b5563;
+    --dsw-alias-label-caption: #6b7280;
+    --dsw-alias-brand-text: #1d4ed8;
+    --dsw-alias-markdown-code-block: #f8fafc;
+    --dsw-alias-markdown-code-block-banner: #f1f5f9;
+    --dsw-alias-markdown-inline-code: #f1f5f9;
+    --dsw-specific-bubble: #eef2ff;
+  }
+
+  /* 隐藏所有交互壳层：侧栏、顶栏、状态条、输入框、回到底部按钮、消息操作栏、Toast 与弹窗遮罩 */
+  header,
+  aside,
+  [role='status'],
+  [role='dialog'],
+  [role='menu'],
+  [role='listbox'],
+  [role='tooltip'],
+  [data-chat-input-slot],
+  [data-message-version],
+  [class*='sider-'],
+  [class*='drawerLayer-'],
+  [class*='drawer-'],
+  [class*='drawerMask-'],
+  [class*='collapsed-'],
+  [class*='collapsedGroup-'],
+  [class*='barWrap-'],
+  [class*='popover-'],
+  [class*='footerSlot-'],
+  [class*='inputContainer-'],
+  [class*='scrollToBottomButton-'],
+  [class*='updates-'],
+  [class*='splash-'],
+  [class*='saveError-'],
+  [class*='toast-'],
+  [class*='overlay-'],
+  #root main .quovia-page-enter > div > [class*='header-'],
+  [data-message-id] [class*='bottom-'],
+  [data-message-id] [class*='actions-'],
+  [data-message-id] [class*='continueButton-'],
+  .md-code-block-banner button,
+  .md-code-block-switch,
+  .md-code-block [class*='actions-'],
+  .md-code-block [class*='expandFooter-'] {
+    display: none !important;
+  }
+
+  /* 解除全部固定定位、高度与滚动裁切，支持百页连续分页 */
+  #root > div,
+  #root > div > main,
+  #root > div > main > div,
+  #root > div > main > div > .quovia-page-enter,
+  #root > div > main > div > .quovia-page-enter > div,
+  #root [class*='frame-'],
+  #root [class*='main-'],
+  #root [class*='routeTransition-'],
+  #root [class*='view-'],
+  div:has(> [data-chat-input-slot]),
+  div:has(> [data-chat-input-slot]) > div:first-child {
+    position: static !important;
+    inset: auto !important;
+    display: block !important;
+    width: auto !important;
+    max-width: none !important;
+    height: auto !important;
+    min-height: 0 !important;
+    max-height: none !important;
+    overflow: visible !important;
+    transform: none !important;
+  }
+
+  div:has(> [data-chat-input-slot]) > div:first-child > div {
+    width: 100% !important;
+    max-width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  /* 禁用离屏优化，确保全部消息参与矢量分页绘制 */
+  [data-message-id] {
+    content-visibility: visible !important;
+    contain-intrinsic-size: auto !important;
+    background: transparent !important;
+    box-shadow: none !important;
+  }
+
+  [data-message-id] [class*='bubble-'] {
+    max-width: 88% !important;
+    border: 1px solid #dbeafe;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  /* 书本级 Markdown 排版与分页保护 */
+  .ds-markdown {
+    color: #111827 !important;
+  }
+
+  .ds-markdown h1,
+  .ds-markdown h2,
+  .ds-markdown h3,
+  .ds-markdown h4,
+  .ds-markdown h5,
+  .ds-markdown h6 {
+    break-after: avoid;
+    page-break-after: avoid;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .ds-markdown p,
+  .ds-markdown li,
+  .ds-markdown .ds-markdown-paragraph {
+    orphans: 3;
+    widows: 3;
+  }
+
+  .ds-markdown blockquote,
+  .ds-markdown-math,
+  .ds-markdown .katex-display,
+  .md-mermaid-diagram,
+  .ds-markdown img,
+  [data-message-id] img {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .ds-markdown-math.katex-display {
+    overflow: visible !important;
+  }
+
+  .ds-markdown img,
+  [data-message-id] img {
+    max-width: 100% !important;
+    height: auto !important;
+  }
+
+  .markdown-table-wrapper {
+    overflow: visible !important;
+  }
+
+  .ds-markdown table {
+    width: 100% !important;
+    max-width: 100% !important;
+    border-collapse: collapse;
+  }
+
+  .ds-markdown thead {
+    display: table-header-group;
+  }
+
+  .ds-markdown tr {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .ds-markdown th,
+  .ds-markdown td {
+    max-width: none !important;
+    min-width: 0 !important;
+    word-break: break-word;
+  }
+
+  .md-code-block {
+    border: 1px solid #cbd5e1;
+    border-radius: 8px;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .md-code-block-banner {
+    border-bottom: 1px solid #e2e8f0;
+    break-after: avoid;
+    page-break-after: avoid;
+  }
+
+  .md-code-block > pre,
+  .md-code-block > pre[data-collapsed='true'],
+  .ds-markdown pre {
+    max-height: none !important;
+    overflow: visible !important;
+    white-space: pre-wrap !important;
+    overflow-wrap: anywhere !important;
+    word-break: break-word !important;
+    mask-image: none !important;
+    -webkit-mask-image: none !important;
+  }
+
+  .md-code-block code,
+  .ds-markdown pre code {
+    white-space: pre-wrap !important;
+    overflow-wrap: anywhere !important;
+  }
+}

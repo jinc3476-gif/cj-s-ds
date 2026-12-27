@@ -25,8 +25,11 @@ import {
   hasPersonalizationContent,
   isChineseBrowser,
   resetPersonalization,
-  setLocale,
+  setAutoCollapseThinking,
   setChatFontSize,
+  setCompressUploadedImages,
+  setHapticsEnabled,
+  setLocale,
   setLocation,
   setPersonalization,
   setThemePreference,
@@ -37,6 +40,8 @@ import {
   type ReplyLanguagePreference,
   type ReplyStylePreset,
 } from '../../services/settings.js'
+import { triggerHaptic } from '../../services/haptics.js'
+import { saveFileSmart } from '../../services/nativeFiles.js'
 import { useTranslate, type TranslationKey, type TranslationMessage } from '../../i18n/index.js'
 import { Button } from '../base/Button.js'
 import { Modal } from '../base/Modal.js'
@@ -96,8 +101,12 @@ const SettingsContent = () => {
         </div>
         {section === 'general' ? null : (
           <div className={clsx(styles.content, 'quovia-page-enter')} key={section}>
-            {section === 'theme' ? null : section === 'personalization' ? (
+            {section === 'theme' ? (
+              <ThemePlaceholder />
+            ) : section === 'personalization' ? (
               <PersonalizationSetting />
+            ) : section === 'appearance' ? (
+              <AppearanceSetting />
             ) : (
               <div className={styles.detail}>
                 {section === 'account' && (
@@ -117,7 +126,6 @@ const SettingsContent = () => {
                     <div className={styles.description}>{t('apiProviderNote')}</div>
                   </>
                 )}
-                {section === 'appearance' && <ThemeSetting />}
                 {section === 'version' && <AppUpdateSetting />}
                 {section === 'language' && <LocaleSetting />}
                 {section === 'font' && <ChatFontSetting />}
@@ -665,7 +673,7 @@ const TtsVoiceSetting = () => {
   )
 }
 
-/** 覆盖导入的二次确认，叠在设置弹窗上 */
+/** 双模式历史导入确认：默认高亮推荐「合并导入」，另提供危险态「覆盖导入」 */
 const ImportConfirm = ({
   historyImport,
 }: {
@@ -674,21 +682,44 @@ const ImportConfirm = ({
   const t = useTranslate()
   return (
     <Modal
-      title={t('historyImportConfirmTitle')}
+      title={t('historyImportModeTitle')}
       className={styles.importConfirm}
       onClose={historyImport.cancel}
       footer={
-        <>
-          <Button variant="outlined" size="m" autoFocus onClick={historyImport.cancel}>
+        <div className={styles.importActions}>
+          <Button
+            variant="primary"
+            size="m"
+            block
+            autoFocus
+            onClick={() => void historyImport.confirm('merge')}
+          >
+            {t('historyImportMerge')}
+          </Button>
+          <Button
+            variant="dangerOutlined"
+            size="m"
+            block
+            onClick={() => void historyImport.confirm('replace')}
+          >
+            {t('historyImportReplace')}
+          </Button>
+          <Button variant="outlined" size="m" block onClick={historyImport.cancel}>
             {t('cancel')}
           </Button>
-          <Button variant="dangerOutlined" size="m" onClick={() => void historyImport.confirm()}>
-            {t('historyImportConfirm')}
-          </Button>
-        </>
+        </div>
       }
     >
-      <div className={styles.importConfirmText}>{t('historyImportConfirmDescription')}</div>
+      <div className={styles.importModeList}>
+        <div className={clsx(styles.importModeCard, styles.importModeRecommended)}>
+          <div className={styles.importModeTitle}>{t('historyImportMerge')}</div>
+          <div className={styles.importModeDesc}>{t('historyImportMergeDesc')}</div>
+        </div>
+        <div className={clsx(styles.importModeCard, styles.importModeDanger)}>
+          <div className={styles.importModeTitle}>{t('historyImportReplace')}</div>
+          <div className={styles.importModeDesc}>{t('historyImportReplaceDesc')}</div>
+        </div>
+      </div>
     </Modal>
   )
 }
@@ -710,6 +741,129 @@ const themeOptions: { value: ThemePreference; label: TranslationKey; icon: React
     icon: <IconFollowsystemOutline16 />,
   },
 ]
+
+const ToggleSwitch = ({
+  checked,
+  label,
+  onChange,
+}: {
+  checked: boolean
+  label: string
+  onChange: (next: boolean) => void
+}) => (
+  <button
+    type="button"
+    role="switch"
+    aria-checked={checked}
+    aria-label={label}
+    className={clsx(styles.switch, checked && styles.switchChecked)}
+    onClick={() => onChange(!checked)}
+  >
+    <span className={styles.switchThumb} />
+  </button>
+)
+
+/** 外观与体验：浅色/深色/跟随系统 + 对话与体验实用开关 */
+const AppearanceSetting = () => {
+  const t = useTranslate()
+  const autoCollapseThinking = useSettings((state) => state.autoCollapseThinking)
+  const hapticsEnabled = useSettings((state) => state.hapticsEnabled)
+  const compressUploadedImages = useSettings((state) => state.compressUploadedImages)
+
+  return (
+    <div className={styles.sectionStack}>
+      <div className={styles.detail}>
+        <ThemeSetting />
+      </div>
+      <section className={styles.group}>
+        <h2>{t('settingsChatBehavior')}</h2>
+        <div className={styles.detail}>
+          <SettingCell
+            label={t('settingsAutoCollapseThinking')}
+            status={null}
+            action={
+              <ToggleSwitch
+                checked={autoCollapseThinking}
+                label={t('settingsAutoCollapseThinking')}
+                onChange={(next) => {
+                  setAutoCollapseThinking(next)
+                  triggerHaptic('light')
+                }}
+              />
+            }
+          />
+          <SettingCell
+            label={t('settingsHaptics')}
+            status={null}
+            action={
+              <ToggleSwitch
+                checked={hapticsEnabled}
+                label={t('settingsHaptics')}
+                onChange={(next) => {
+                  setHapticsEnabled(next)
+                  if (next) {
+                    triggerHaptic('light')
+                  }
+                }}
+              />
+            }
+          />
+          <SettingCell
+            label={t('settingsImageCompression')}
+            status={null}
+            action={
+              <ToggleSwitch
+                checked={compressUploadedImages}
+                label={t('settingsImageCompression')}
+                onChange={(next) => {
+                  setCompressUploadedImages(next)
+                  triggerHaptic('light')
+                }}
+              />
+            }
+          />
+        </div>
+      </section>
+    </div>
+  )
+}
+
+/** 主题配色占位卡片：为后续精选高端主题库留出挂载位 */
+const ThemePlaceholder = () => {
+  const t = useTranslate()
+  return (
+    <section className={styles.themePlaceholder}>
+      <div className={styles.themePlaceholderIcon} aria-hidden="true">
+        <svg
+          width="28"
+          height="28"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.65"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        >
+          <circle cx="13.5" cy="6.5" r="1.1" fill="currentColor" />
+          <circle cx="17.5" cy="10.5" r="1.1" fill="currentColor" />
+          <circle cx="8.5" cy="7.5" r="1.1" fill="currentColor" />
+          <circle cx="6.5" cy="12.5" r="1.1" fill="currentColor" />
+          <path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.93 0 1.5-.75 1.5-1.5 0-.39-.15-.74-.39-1.01-.23-.26-.38-.61-.38-.99 0-.83.67-1.5 1.5-1.5H16c3.31 0 6-2.69 6-6 0-4.96-4.49-9-10-9z" />
+        </svg>
+      </div>
+      <span className={styles.themePlaceholderBadge}>{t('settingsThemeComingSoon')}</span>
+      <h2 className={styles.themePlaceholderTitle}>{t('settingsThemePlaceholderTitle')}</h2>
+      <p className={styles.themePlaceholderDesc}>{t('settingsThemePlaceholderDesc')}</p>
+      <div className={styles.themePlaceholderSwatches} aria-hidden="true">
+        <span className={styles.swatch} style={{ background: 'linear-gradient(135deg, #2c5bea, #6c62e8)' }} />
+        <span className={styles.swatch} style={{ background: 'linear-gradient(135deg, #0f766e, #34d399)' }} />
+        <span className={styles.swatch} style={{ background: 'linear-gradient(135deg, #c2410c, #f59e0b)' }} />
+        <span className={styles.swatch} style={{ background: 'linear-gradient(135deg, #9d174d, #f472b6)' }} />
+        <span className={styles.swatch} style={{ background: 'linear-gradient(135deg, #1e293b, #64748b)' }} />
+      </div>
+    </section>
+  )
+}
 
 /**
  * 主题项：标题下方浅色 / 深色 / 跟随系统三个选块。
@@ -787,14 +941,14 @@ const SettingCell = ({
   )
 }
 
-/** 选文件后先提示覆盖；确认后才检查文件并执行导入，任何错误都提示导入失败。 */
+/** 选文件后先弹出合并/覆盖确认；确认后才检查文件并执行导入，任何错误都提示导入失败。 */
 const useHistoryImport = () => {
   const [file, setFile] = useState<File | null>(null)
   const [busy, setBusy] = useState(false)
   const [status, setStatus] = useState<Status>(null)
   const importing = useRef(false)
 
-  const confirm = async () => {
+  const confirm = async (mode: 'merge' | 'replace') => {
     if (!file || importing.current) {
       return
     }
@@ -803,8 +957,18 @@ const useHistoryImport = () => {
     setBusy(true)
     setStatus(null)
     try {
-      const count = await importHistory(file)
-      setStatus({ key: count === 1 ? 'historyImportedOne' : 'historyImported', params: { count } })
+      const count = await importHistory(file, mode)
+      setStatus({
+        key:
+          mode === 'merge'
+            ? count === 1
+              ? 'historyMergedOne'
+              : 'historyMerged'
+            : count === 1
+              ? 'historyImportedOne'
+              : 'historyImported',
+        params: { count },
+      })
     } catch {
       setStatus({ key: 'historyImportFailed', error: true })
     } finally {
@@ -816,7 +980,7 @@ const useHistoryImport = () => {
   return { file, busy, status, select: setFile, cancel: () => setFile(null), confirm }
 }
 
-/** 导入 = 覆盖：用选中文件替换本地全部会话与附件。 */
+/** 支持合并或覆盖导入历史对话 ZIP。 */
 const ImportHistory = ({
   historyImport,
   disabled,
@@ -863,7 +1027,7 @@ const ImportHistory = ({
   )
 }
 
-/** 将全部会话及图片导出为 ZIP 文件并下载 */
+/** 将全部会话及图片通过分片流式通道导出为 ZIP 文件 */
 const ExportHistory = ({ disabled }: { disabled: boolean }) => {
   const t = useTranslate()
   const empty = useChatStore((state) => state.sessions.length === 0 && state.projects.length === 0)
@@ -875,19 +1039,17 @@ const ExportHistory = ({ disabled }: { disabled: boolean }) => {
     setStatus(null)
     try {
       const { name, blob } = await exportHistory()
-      if (window.AndroidBridge) {
-        const reader = new FileReader()
-        reader.onload = () =>
-          window.AndroidBridge?.saveDownload(name, String(reader.result).split(',')[1] ?? '')
-        reader.readAsDataURL(blob)
-        return
+      const result = await saveFileSmart(blob, name, 'application/zip')
+      if (result.status === 'saved') {
+        setStatus({ key: 'exportSuccess' })
+        showToast({ key: 'exportSuccess' })
+      } else if (result.status !== 'cancelled') {
+        setStatus(
+          result.message
+            ? { key: 'historyExportFailed', params: { message: result.message }, error: true }
+            : { key: 'historyExportFailed', reason: 'unknownError', error: true }
+        )
       }
-      const url = URL.createObjectURL(blob)
-      const link = document.createElement('a')
-      link.href = url
-      link.download = name
-      link.click()
-      setTimeout(() => URL.revokeObjectURL(url), 10_000)
     } catch (error) {
       setStatus(errorStatus('historyExportFailed', error))
     } finally {

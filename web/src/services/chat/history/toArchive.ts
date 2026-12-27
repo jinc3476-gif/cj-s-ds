@@ -253,12 +253,27 @@ export const toSessionFile = (original: Session, exportImage: ExportImage): Sess
       inserted_at: iso(message.createdAt),
       fragments:
         message.role === 'user' ? userFragments(message, exportImage) : assistantFragments(message),
+      ...(message.role === 'assistant'
+        ? {
+            quovia_model: message.model,
+            ...(message.usage ? { quovia_usage: message.usage } : {}),
+            ...(message.generationMs !== undefined
+              ? { quovia_generation_ms: message.generationMs }
+              : {}),
+            ...(message.latestReminder !== undefined
+              ? { quovia_latest_reminder: message.latestReminder }
+              : {}),
+          }
+        : {}),
     }
   })
   const current = getVisibleMessages(session).at(-1)
   return {
     id: session.id,
-    quovia_project_id: session.projectId,
+    ...(session.projectId !== undefined ? { quovia_project_id: session.projectId } : {}),
+    ...(session.projectSiblingContext !== undefined
+      ? { quovia_sibling_context: session.projectSiblingContext }
+      : {}),
     title: session.title || null,
     pinned: Boolean(session.pinned),
     // 格式要求非空；空会话没有消息可指向，写 0。

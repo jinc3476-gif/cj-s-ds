@@ -505,6 +505,100 @@ export const replaceHistory = async (write: () => Promise<Project[]>): Promise<n
   }
 }
 
+/**
+ * 合并历史对话：并发锁与暂停流保护同 replaceHistory，但保留本地草稿、已有会话与项目，
+ * 仅新增缺失记录并覆盖更新时间更晚的同名会话；返回本次实际合入（新增或更新）的会话数。
+ */
+export const mergeHistory = async (write: () => Promise<Project[]>): Promise<number> => {
+  if (get().importingHistory) {
+    throw new Error('History replacement is already in progress')
+  }
+  set({ importingHistory: true })
+  try {
+    for (const controller of Object.values(get().streaming)) {
+      controller.abort()
+    }
+    await Promise.all(deletionTasks)
+    historyEpoch += 1
+    initTask = undefined
+    sessionLoads.clear()
+    await waitForIdle()
+    for (const id of [...unsavedSessions]) {
+      const session = getSession(id)
+      if (!session) {
+        unsavedSessions.delete(id)
+        pendingFiles.delete(id)
+        continue
+      }
+      try {
+        const files = pendingFiles.get(id)
+        await db.saveSession(session, files)
+        if (pendingFiles.get(id) === files) {
+          pendingFiles.delete(id)
+        }
+        if (getSession(id) === session) {
+          unsavedSessions.delete(id)
+        }
+      } catch (error) {
+        db.reportStorageError('save session before merge')(error)
+      }
+    }
+    await db.clearStaging()
+    let merged: { summaries: SessionSummary[]; projects: Project[]; importedCount: number }
+    try {
+      const incomingProjects = await write()
+      merged = await db.mergeStaging(incomingProjects)
+    } catch (error) {
+      await db.clearStaging().catch(db.reportStorageError('clear unfinished history merge'))
+      throw error
+    }
+    const retainedCache = Object.fromEntries(
+      Object.entries(get().sessionCache).filter(([id]) => unsavedSessions.has(id))
+    )
+    for (const id of [...sessionAccess.keys()]) {
+      if (!Object.hasOwn(retainedCache, id)) {
+        sessionAccess.delete(id)
+      }
+    }
+    const mergedSummaryIds = new Set(merged.summaries.map((item) => item.id))
+    const currentActiveId = get().activeId
+    const nextActiveId =
+      currentActiveId &&
+      (mergedSummaryIds.has(currentActiveId) || Object.hasOwn(retainedCache, currentActiveId))
+        ? currentActiveId
+        : null
+    const currentProjectId = get().activeProjectId
+    const nextProjectId =
+      currentProjectId && merged.projects.some((project) => project.id === currentProjectId)
+        ? currentProjectId
+        : null
+    set((state) => ({
+      ready: true,
+      initError: false,
+      sessions: sortSessions(merged.summaries),
+      projects: merged.projects,
+      activeProjectId: nextProjectId,
+      sessionCache: retainedCache,
+      sessionLoadErrors: {},
+      sessionSaveErrors: Object.fromEntries(
+        Object.entries(state.sessionSaveErrors).filter(([id]) => unsavedSessions.has(id))
+      ),
+      activeId: nextActiveId,
+      jumpTarget: null,
+    }))
+    return merged.importedCount
+  } finally {
+    set({ importingHistory: false })
+    retrySaveSessions()
+    const { activeId, ready } = get()
+    if (activeId !== null) {
+      void ensureSessionLoaded(activeId)
+    } else if (!ready) {
+      void initChat()
+    }
+  }
+}
+
 export const newChatIn = (projectId: string | null) => {
   if (!get().importingHistory && (!projectId || get().projects.some((p) => p.id === projectId))) {
     set({ activeId: null, activeProjectId: projectId })

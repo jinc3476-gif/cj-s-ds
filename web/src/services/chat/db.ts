@@ -393,6 +393,86 @@ export const commitStaging = async (projects: Project[]): Promise<SessionSummary
   return summaries
 }
 
+/**
+ * 合并导入：在单个原子事务中保留已有项目、会话与附件原件，将暂存内容按 id 合并并清空暂存。
+ * - 项目按 id 合并（新项目加入，已存在保留本地）；
+ * - 会话按 id 合并（本地不存在直接新增；已存在则比较 updatedAt，导入更新才覆盖，否则保留本地）；
+ * - 附件原件按 id 补齐（仅补齐本地缺失且被引用的原件）。
+ */
+export const mergeStaging = async (
+  projects: Project[]
+): Promise<{ summaries: SessionSummary[]; projects: Project[]; importedCount: number }> => {
+  const tx = (await getDB()).transaction(
+    ['projects', 'sessions', 'sessionSummaries', 'files', 'sessionsStaging', 'filesStaging'],
+    'readwrite'
+  )
+  let summaries: SessionSummary[] = []
+  let mergedProjectsList: Project[] = []
+  let importedCount = 0
+
+  await Promise.all([
+    (async () => {
+      try {
+        const projectStore = tx.objectStore('projects')
+        const sessionStore = tx.objectStore('sessions')
+        const summaryStore = tx.objectStore('sessionSummaries')
+        const fileStore = tx.objectStore('files')
+        const stagingSessions = tx.objectStore('sessionsStaging')
+        const stagingFiles = tx.objectStore('filesStaging')
+
+        const existingProjects = await projectStore.getAll()
+        const projectMap = new Map(existingProjects.map((project) => [project.id, project]))
+        for (const project of projects) {
+          if (!projectMap.has(project.id)) {
+            await projectStore.put(project)
+            projectMap.set(project.id, project)
+          }
+        }
+        mergedProjectsList = [...projectMap.values()]
+
+        for (
+          let cursor = await stagingSessions.openCursor();
+          cursor;
+          cursor = await cursor.continue()
+        ) {
+          const incoming = cursor.value
+          const existing = await sessionStore.get(incoming.id)
+          if (!existing || incoming.updatedAt > existing.updatedAt) {
+            await sessionStore.put(incoming)
+            await summaryStore.put(storedSummary(incoming))
+            importedCount += 1
+          }
+        }
+        await stagingSessions.clear()
+
+        const fileIndex = summaryStore.index('fileIds')
+        for (
+          let cursor = await stagingFiles.openCursor();
+          cursor;
+          cursor = await cursor.continue()
+        ) {
+          const incomingFile = cursor.value
+          if (
+            (await fileStore.getKey(incomingFile.id)) === undefined &&
+            (await fileIndex.count(incomingFile.id)) > 0
+          ) {
+            await fileStore.put(incomingFile)
+          }
+        }
+        await stagingFiles.clear()
+
+        summaries = (await summaryStore.getAll()).map(toSessionSummary)
+      } catch (error) {
+        abortTransaction(tx)
+        throw error
+      }
+    })(),
+    tx.done,
+  ])
+
+  return { summaries, projects: mergedProjectsList, importedCount }
+}
+
 /** 本地存储失败不打断对话，只在控制台留痕 */
 export const reportStorageError = (action: string) => (error: unknown) => {
   // eslint-disable-next-line no-console

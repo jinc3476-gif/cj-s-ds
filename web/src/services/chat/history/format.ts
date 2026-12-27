@@ -6,13 +6,21 @@
  * - 可空字段用 null 表示；可选字段允许缺省。
  */
 
+import type { MessageUsage } from '../../api/types.js'
+import type { Personalization } from '../../settings.js'
+import type { Project } from '../types.js'
+
 /** 2026-11-11T02:33:23.270Z */
 export type Iso8601Utc = string
 
 export const EXPORT_FORMAT_VERSION = 3
 
 /** manifest.json，ZIP 的第一个条目 */
-export type Manifest = { export_format_version: typeof EXPORT_FORMAT_VERSION; quovia_projects?: import('../types.js').Project[] }
+export type Manifest = {
+  export_format_version: typeof EXPORT_FORMAT_VERSION
+  quovia_projects?: Project[]
+  quovia_personalization?: Personalization
+}
 
 /** chat_session_index.json 的一项，只列出成功写出的会话；位于全部会话 JSON 之后、图片之前 */
 export type SessionIndexEntry = {
@@ -28,6 +36,7 @@ export type SessionIndexEntry = {
 export type SessionFile = {
   id: string
   quovia_project_id?: string
+  quovia_sibling_context?: string
   title: string | null
   pinned: boolean
   /** 用户当前停留的消息，线性化消息树的唯一依据 */
@@ -63,6 +72,10 @@ export type ChatMessage = {
   inserted_at: Iso8601Utc
   /** 按发生顺序排列 */
   fragments: Fragment[]
+  quovia_model?: string | null
+  quovia_usage?: MessageUsage
+  quovia_generation_ms?: number
+  quovia_latest_reminder?: string
 }
 
 /** 用户的提问 */

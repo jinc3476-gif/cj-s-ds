@@ -1,3 +1,6 @@
+import type { MessageUsage } from '../../api/types.js'
+import type { Personalization } from '../../settings.js'
+import type { Project } from '../types.js'
 import { BackupError, fail } from './errors.js'
 import {
   EXPORT_FORMAT_VERSION,
@@ -29,6 +32,11 @@ const boolean: Read<boolean> = (value) => (typeof value === 'boolean' ? value : 
 
 const number: Read<number> = (value) =>
   typeof value === 'number' && Number.isFinite(value) ? value : invalid()
+
+const nonNegativeNumber: Read<number> = (value) => {
+  const n = number(value)
+  return n >= 0 ? n : invalid()
+}
 
 /** 非负安全整数（u32 等） */
 const count: Read<number> = (value) =>
@@ -197,6 +205,42 @@ const fragment: Read<Fragment | null> = (value) => {
   }
 }
 
+const replyStylePreset = oneOf('default', 'concise', 'detailed', 'professional', 'casual')
+const replyLanguagePreference = oneOf('auto', 'zh-CN', 'zh-TW', 'en', 'ja')
+
+const personalization: Read<Personalization> = (value) => {
+  const item = record(value)
+  return {
+    enabled: boolean(item.enabled),
+    nickname: string(item.nickname).slice(0, 60),
+    background: string(item.background).slice(0, 1500),
+    stylePreset: replyStylePreset(item.stylePreset),
+    languagePreference: replyLanguagePreference(item.languagePreference),
+    customInstructions: string(item.customInstructions).slice(0, 1500),
+  }
+}
+
+const messageUsage: Read<MessageUsage> = (value) => {
+  const item = record(value)
+  const serverToolUse =
+    item.server_tool_use !== undefined
+      ? (() => {
+          const tool = record(item.server_tool_use)
+          return {
+            web_search_requests: count(tool.web_search_requests),
+            tool_search: count(tool.tool_search),
+          }
+        })()
+      : undefined
+  return {
+    input_tokens: count(item.input_tokens),
+    cache_creation_input_tokens: count(item.cache_creation_input_tokens),
+    cache_read_input_tokens: count(item.cache_read_input_tokens),
+    output_tokens: count(item.output_tokens),
+    ...(serverToolUse ? { server_tool_use: serverToolUse } : {}),
+  }
+}
+
 const message: Read<ChatMessage> = (value) => {
   const item = record(value)
   return {
@@ -217,6 +261,16 @@ const message: Read<ChatMessage> = (value) => {
     accumulated_token_usage: count(item.accumulated_token_usage),
     inserted_at: time(item.inserted_at),
     fragments: list(fragment)(item.fragments).filter((item): item is Fragment => item !== null),
+    ...(item.quovia_model !== undefined
+      ? { quovia_model: nullable(string)(item.quovia_model) }
+      : {}),
+    ...(item.quovia_usage !== undefined ? { quovia_usage: messageUsage(item.quovia_usage) } : {}),
+    ...(item.quovia_generation_ms !== undefined
+      ? { quovia_generation_ms: nonNegativeNumber(item.quovia_generation_ms) }
+      : {}),
+    ...(item.quovia_latest_reminder !== undefined
+      ? { quovia_latest_reminder: string(item.quovia_latest_reminder) }
+      : {}),
   }
 }
 
@@ -226,16 +280,22 @@ const sessionId: Read<string> = (value) => {
   return id && !/[/\\]/.test(id) && id !== '.' && id !== '..' ? id : invalid()
 }
 
+export type ManifestMeta = {
+  projects: Project[]
+  personalization?: Personalization
+}
+
 /** 版本号用于校验归档格式兼容性；字段结构由各字段的校验函数保证。 */
-export const checkManifest = (value: unknown) => {
-  const version = record(value).export_format_version
+export const checkManifest = (value: unknown): ManifestMeta => {
+  const manifest = record(value)
+  const version = manifest.export_format_version
   if (typeof version === 'number' && version > EXPORT_FORMAT_VERSION) {
     fail('backupNewerVersion')
   }
   if (version !== EXPORT_FORMAT_VERSION) {
     fail('backupInvalidVersion')
   }
-  const raw = record(value).quovia_projects
+  const raw = manifest.quovia_projects
   const projects =
     raw === undefined
       ? []
@@ -251,7 +311,13 @@ export const checkManifest = (value: unknown) => {
   if (new Set(projects.map((p) => p.id)).size !== projects.length) {
     return invalid()
   }
-  return projects
+  const rawPersonalization = manifest.quovia_personalization
+  const parsedPersonalization =
+    rawPersonalization === undefined ? undefined : personalization(rawPersonalization)
+  return {
+    projects,
+    ...(parsedPersonalization ? { personalization: parsedPersonalization } : {}),
+  }
 }
 
 export const readSessionIndex: Read<SessionIndexEntry[]> = list((value) => {
@@ -270,8 +336,12 @@ export const readSessionFile: Read<SessionFile> = (value) => {
   const item = record(value)
   return {
     id: sessionId(item.id),
-    quovia_project_id:
-      item.quovia_project_id === undefined ? undefined : sessionId(item.quovia_project_id),
+    ...(item.quovia_project_id !== undefined
+      ? { quovia_project_id: sessionId(item.quovia_project_id) }
+      : {}),
+    ...(item.quovia_sibling_context !== undefined
+      ? { quovia_sibling_context: string(item.quovia_sibling_context) }
+      : {}),
     title: nullable(string)(item.title),
     pinned: typeof item.pinned === 'boolean' ? item.pinned : false,
     current_message_id: count(item.current_message_id),

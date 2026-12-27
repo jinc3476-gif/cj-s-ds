@@ -1,6 +1,12 @@
 import { formatDate } from '../../utils/format.js'
+import {
+  hasPersonalizationContent,
+  setPersonalization,
+  useSettings,
+  type Personalization,
+} from '../settings.js'
 import * as db from './db.js'
-import { replaceHistory, useChatStore } from './store.js'
+import { mergeHistory, replaceHistory, useChatStore } from './store.js'
 import type { Session } from './types.js'
 
 export { BackupError } from './history/errors.js'
@@ -21,6 +27,7 @@ export const exportHistory = (): Promise<{ name: string; blob: Blob }> =>
   enqueueBackup(async () => {
     // 列表和已加载内容保留导出开始时的快照；未打开的会话逐条读取，不填满详情缓存。
     const { sessions, sessionCache, projects } = useChatStore.getState()
+    const { personalization } = useSettings.getState()
     async function* readSessions(): AsyncGenerator<Session> {
       for (const summary of sessions) {
         const session = Object.hasOwn(sessionCache, summary.id)
@@ -35,19 +42,41 @@ export const exportHistory = (): Promise<{ name: string; blob: Blob }> =>
     }
     const { exportArchive } = await import('./history/exportArchive.js')
     const now = new Date()
-    const blob = await exportArchive(readSessions(), projects)
+    const blob = await exportArchive(readSessions(), projects, personalization)
     return { name: backupFileName(now), blob }
   })
 
 /**
- * 确认覆盖后调用：先检查 ZIP 格式与版本，校验失败时保留正在生成的回答；
- * 通过后从 ZIP 流式写入暂存，成功才替换原有会话与图片原件。返回导入的会话数。
+ * 先检查 ZIP 格式与版本，校验失败时保留正在生成的回答；
+ * 通过后从 ZIP 流式写入暂存，成功才按 mode（merge 合并 / replace 覆盖）落盘。
+ * 同时按模式合理恢复个性化配置：replace 覆盖，merge 仅本地未配置时填入。
+ * 返回本次导入（replace 为总会话数，merge 为实际新增或更新的会话数）的会话数。
  */
-export const importHistory = (file: File): Promise<number> =>
+export const importHistory = (
+  file: File,
+  mode: 'replace' | 'merge' = 'replace'
+): Promise<number> =>
   enqueueBackup(async () => {
     const { checkArchiveFormat, importArchive } = await import('./history/importArchive.js')
     await checkArchiveFormat(file)
-    return replaceHistory(() => importArchive(file))
+    let importedPersonalization: Personalization | undefined
+    const write = async () => {
+      const meta = await importArchive(file)
+      importedPersonalization = meta.personalization
+      return meta.projects
+    }
+    const count = mode === 'merge' ? await mergeHistory(write) : await replaceHistory(write)
+    if (importedPersonalization) {
+      if (mode === 'replace') {
+        setPersonalization(importedPersonalization)
+      } else if (
+        hasPersonalizationContent(importedPersonalization) &&
+        !hasPersonalizationContent(useSettings.getState().personalization)
+      ) {
+        setPersonalization(importedPersonalization)
+      }
+    }
+    return count
   })
 
 /** 确认删除后调用：以空历史原子替换全部本地会话与附件，保留 API Key 和其他设置。 */
