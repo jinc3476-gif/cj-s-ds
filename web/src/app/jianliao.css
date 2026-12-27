@@ -3,6 +3,15 @@ body {
   --quovia-spectrum: linear-gradient(90deg, var(--quovia-stops));
   --quovia-line-fade: linear-gradient(90deg, transparent, #000 18%, #000 82%, transparent);
   --quovia-wordmark: linear-gradient(90deg, #424eb2, #7949a3 26%, #a23f70 50%, #925113 73%, #20756e);
+  --quovia-motion-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --quovia-settings-bg: #f6f7fa;
+  --quovia-settings-surface: #ffffff;
+  --quovia-quote-bg: rgba(70, 76, 157, 0.05);
+  --quovia-table-head-bg: #f4f5f9;
+  --quovia-acrylic-surface: rgba(255, 255, 255, 0.88);
+  --quovia-acrylic-menu: rgba(255, 255, 255, 0.84);
+  --quovia-acrylic-overlay: rgba(15, 18, 28, 0.34);
+  --quovia-surface-sheen: rgba(255, 255, 255, 0.65);
   --dsw-static-blue-500: #464c9d;
   --dsw-static-blue-450: #5259ad;
   --dsw-static-blue-400: #666fbc;
@@ -16,38 +25,200 @@ body {
   --dsw-alias-bg-base: #fff;
   --dsw-alias-bg-layer-2: #fff;
   --dsw-alias-bg-layer-3: #fff;
-  --dsw-alias-bg-skeleton: #eee;
-  --dsw-alias-label-primary: #252629;
-  --dsw-alias-label-secondary: #606368;
-  --dsw-alias-label-tertiary: #71757a;
+  --dsw-alias-bg-skeleton: #efeff2;
+  --dsw-alias-label-primary: #1e2026;
+  --dsw-alias-label-secondary: #525660;
+  --dsw-alias-label-tertiary: #636873;
   --dsw-specific-input-major: #fff;
-  --dsw-specific-bubble: #f3f3f4;
-  --dsw-specific-sidebar-nav-item-active-accent: #e8e8ea;
+  --dsw-specific-bubble: #f3f3f6;
+  --dsw-specific-sidebar-nav-item-active-accent: #e6e7f2;
   -webkit-tap-highlight-color: transparent;
 }
+
 body[data-ds-dark-theme] {
   --quovia-wordmark: var(--quovia-spectrum);
+  --quovia-settings-bg: #19191b;
+  --quovia-settings-surface: #232326;
+  --quovia-quote-bg: rgba(184, 188, 255, 0.06);
+  --quovia-table-head-bg: #232328;
+  --quovia-acrylic-surface: rgba(35, 35, 38, 0.86);
+  --quovia-acrylic-menu: rgba(42, 42, 47, 0.82);
+  --quovia-acrylic-overlay: rgba(0, 0, 0, 0.56);
+  --quovia-surface-sheen: rgba(255, 255, 255, 0.07);
   --dsw-static-blue-300: #888caf;
   --dsw-static-blue-200: #cccfea;
   --dsw-static-blue-500: #b8bcff;
   --dsw-static-blue-450: #cacdff;
   --dsw-static-blue-400: #a7acee;
-  --dsw-static-blue-50: #292a36;
-  --dsw-static-blue-100: #333440;
+  --dsw-static-blue-50: #272836;
+  --dsw-static-blue-100: #333443;
   --dsw-static-blue-600: #565978;
   --dsw-static-blue-800: #38394e;
-  --dsw-static-blue-900: #292a36;
+  --dsw-static-blue-900: #292a38;
   --dsw-alias-bg-base: #19191b;
-  --dsw-alias-bg-layer-2: #232325;
-  --dsw-alias-bg-layer-3: #2a2a2d;
-  --dsw-alias-bg-skeleton: #313134;
+  --dsw-alias-bg-layer-2: #232326;
+  --dsw-alias-bg-layer-3: #2b2b2f;
+  --dsw-alias-bg-skeleton: #313136;
   --dsw-alias-label-primary: #ededf0;
-  --dsw-alias-label-secondary: #babac1;
-  --dsw-alias-label-tertiary: #9999a2;
-  --dsw-specific-input-major: #242427;
-  --dsw-specific-bubble: #303033;
-  --dsw-specific-sidebar-nav-item-active-accent: #39393c;
+  --dsw-alias-label-secondary: #b8b8c2;
+  --dsw-alias-label-tertiary: #9696a2;
+  --dsw-specific-input-major: #232327;
+  --dsw-specific-bubble: #2d2d32;
+  --dsw-specific-sidebar-nav-item-active-accent: #36363d;
 }
+
+/* 设置弹窗双极主题底色与卡片层级同步 */
+body[data-quovia-preset] [role='dialog'][class*='dialog-'] {
+  --settings-background: var(--quovia-settings-bg);
+  --settings-surface: var(--quovia-settings-surface);
+}
+
+/* interface-design：隐形表面阶梯、柔和发丝细边与深色浮层极微顶边高光 */
+body[data-ds-dark-theme] [role='dialog'],
+body[data-ds-dark-theme] [role='menu'],
+body[data-ds-dark-theme] [role='listbox'],
+body[data-ds-dark-theme] [class*='popover-'],
+body[data-ds-dark-theme] [class*='sheet-'] {
+  box-shadow:
+    inset 0 1px 0 var(--quovia-surface-sheen),
+    inset 0 0 0 1px var(--dsw-alias-border-l1),
+    0 14px 36px rgba(0, 0, 0, 0.34);
+}
+
+body[data-ds-dark-theme] [data-chat-input-slot] [class*='wrapper-'] {
+  box-shadow:
+    inset 0 1px 0 var(--quovia-surface-sheen),
+    0 8px 24px rgba(0, 0, 0, 0.22);
+}
+
+body[data-quovia-preset='amoled'][data-ds-dark-theme] [data-message-id] [class*='bubble-'] {
+  box-shadow: inset 0 0 0 1px var(--dsw-alias-border-l1);
+}
+
+body[data-quovia-preset='amoled'][data-ds-dark-theme] [class*='list-'],
+body[data-quovia-preset='amoled'][data-ds-dark-theme] [class*='detail-'] {
+  box-shadow: inset 0 0 0 1px var(--dsw-alias-border-l1);
+}
+
+/* WinUI 3 / Fluent 2：克制轻盈毛玻璃材质（Acrylic） */
+@supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
+  body[data-quovia-acrylic='true'] [class*='overlay-'],
+  body[data-quovia-acrylic='true'] [class*='drawerMask-'] {
+    background-color: var(--quovia-acrylic-overlay);
+    backdrop-filter: blur(8px) saturate(1.12);
+    -webkit-backdrop-filter: blur(8px) saturate(1.12);
+  }
+
+  body[data-quovia-acrylic='true'] [role='menu'],
+  body[data-quovia-acrylic='true'] [role='listbox'],
+  body[data-quovia-acrylic='true'] [class*='popover-'],
+  body[data-quovia-acrylic='true'] [class*='collapsedGroup-'] {
+    background-color: var(--quovia-acrylic-menu);
+    backdrop-filter: blur(18px) saturate(1.2);
+    -webkit-backdrop-filter: blur(18px) saturate(1.2);
+  }
+
+  body[data-quovia-acrylic='true'] [class*='sheet-'],
+  body[data-quovia-acrylic='true'] [role='dialog']:not([class*='dialog-']) {
+    background-color: var(--quovia-acrylic-surface);
+    backdrop-filter: blur(18px) saturate(1.2);
+    -webkit-backdrop-filter: blur(18px) saturate(1.2);
+  }
+}
+
+/* WinUI 3 / Fluent 2：自然物理微缩放按压反馈（绝无玩具弹跳） */
+@media (prefers-reduced-motion: no-preference) {
+  [class*='button-']:not(:disabled):not([class*='scrollToBottomButton-']),
+  [class*='toggle-']:not(:disabled),
+  [class*='roundButton-']:not(:disabled):not([class*='cancellingMic-']),
+  [class*='sendButton-']:not(:disabled),
+  [class*='newChat-']:not(:disabled),
+  [class*='chip-']:not(:disabled),
+  [class*='themeOption-']:not(:disabled),
+  [class*='searchScopePill-']:not(:disabled),
+  [class*='listRow-']:not(:disabled) {
+    transition-property: background-color, border-color, color, opacity, box-shadow, transform;
+    transition-duration: 150ms;
+    transition-timing-function: var(--quovia-motion-ease);
+  }
+
+  [class*='button-']:not(:disabled):not([class*='scrollToBottomButton-']):active,
+  [class*='toggle-']:not(:disabled):active,
+  [class*='roundButton-']:not(:disabled):not([class*='cancellingMic-']):active,
+  [class*='sendButton-']:not(:disabled):active,
+  [class*='chip-']:not(:disabled):active,
+  [class*='searchScopePill-']:not(:disabled):active {
+    transform: scale(0.97);
+  }
+
+  [class*='newChat-']:not(:disabled):active,
+  [class*='themeOption-']:not(:disabled):active,
+  [class*='listRow-']:not(:disabled):active {
+    transform: scale(0.988);
+  }
+}
+
+/* 对话排版密度：紧凑模式适度收紧消息间距、气泡内边距与文档段落呼吸 */
+body[data-quovia-density='compact'] [data-message-id] [class*='container-'] {
+  padding-bottom: 10px;
+}
+
+body[data-quovia-density='compact'] [data-message-id] [class*='container-'][class*='isFirst-'] {
+  padding-top: 20px;
+}
+
+body[data-quovia-density='compact'] [data-message-id] [class*='bubble-'] {
+  padding: 7px 13px;
+  border-radius: 18px;
+  line-height: 1.44;
+}
+
+body[data-quovia-density='compact'] [data-message-id] [class*='bottom-'] {
+  margin-top: 3px;
+  padding-top: 6px;
+  padding-bottom: 4px;
+}
+
+body[data-quovia-density='compact'] .ds-markdown {
+  line-height: 1.62;
+}
+
+body[data-quovia-density='compact'] .ds-markdown h1,
+body[data-quovia-density='compact'] .ds-markdown h2 {
+  margin: 20px 0 10px;
+}
+
+body[data-quovia-density='compact'] .ds-markdown h3 {
+  margin: 16px 0 8px;
+}
+
+body[data-quovia-density='compact'] .ds-markdown h4,
+body[data-quovia-density='compact'] .ds-markdown h5,
+body[data-quovia-density='compact'] .ds-markdown h6,
+body[data-quovia-density='compact'] .ds-markdown .ds-markdown-paragraph,
+body[data-quovia-density='compact'] .ds-markdown ul,
+body[data-quovia-density='compact'] .ds-markdown ol {
+  margin: 10px 0;
+}
+
+body[data-quovia-density='compact'] .ds-markdown blockquote {
+  margin: 12px 0;
+  padding: 8px 13px;
+}
+
+body[data-quovia-density='compact'] .ds-markdown .md-code-block {
+  margin: 12px 0;
+}
+
+body[data-quovia-density='compact'] .md-code-block > pre {
+  padding: 12px 14px;
+}
+
+body[data-quovia-density='compact'] .ds-markdown th,
+body[data-quovia-density='compact'] .ds-markdown td {
+  padding: 7px 12px;
+}
+
 @supports (background-clip: text) or (-webkit-background-clip: text) {
   @media (forced-colors: none) {
     .quovia-wordmark {
@@ -59,20 +230,24 @@ body[data-ds-dark-theme] {
     }
   }
 }
+
 button,
 input,
 textarea {
   touch-action: manipulation;
 }
+
 input,
 textarea {
   font-size: 16px;
 }
+
 @media (prefers-reduced-motion: no-preference) {
   .quovia-page-enter {
     animation: quovia-page-enter 480ms cubic-bezier(0.26, 0.66, 0.24, 1);
   }
 }
+
 @keyframes quovia-page-enter {
   from {
     opacity: 0.55;
@@ -86,11 +261,36 @@ textarea {
     transform: none;
   }
 }
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
   *::after {
     animation-duration: 0.01ms !important;
     transition-duration: 0.01ms !important;
+  }
+}
+
+/* 打印导出时覆写内联主题变量，确保矢量 PDF 恒为清晰白底黑字 */
+@media print {
+  body,
+  body[data-ds-dark-theme] {
+    --dsw-alias-bg-base: #ffffff !important;
+    --dsw-alias-bg-layer-2: #ffffff !important;
+    --dsw-alias-bg-layer-3: #ffffff !important;
+    --dsw-alias-border-l1: rgba(15, 23, 42, 0.08) !important;
+    --dsw-alias-border-l2: rgba(15, 23, 42, 0.16) !important;
+    --dsw-alias-border-l3: rgba(15, 23, 42, 0.24) !important;
+    --dsw-alias-label-primary: #111827 !important;
+    --dsw-alias-label-secondary: #374151 !important;
+    --dsw-alias-label-tertiary: #4b5563 !important;
+    --dsw-alias-label-caption: #6b7280 !important;
+    --dsw-alias-brand-text: #1d4ed8 !important;
+    --dsw-alias-markdown-code-block: #f8fafc !important;
+    --dsw-alias-markdown-code-block-banner: #f1f5f9 !important;
+    --dsw-alias-markdown-inline-code: #f1f5f9 !important;
+    --dsw-specific-bubble: #eef2ff !important;
+    --quovia-quote-bg: #f8fafc !important;
+    --quovia-table-head-bg: #f1f5f9 !important;
   }
 }

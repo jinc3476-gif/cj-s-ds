@@ -7,6 +7,7 @@ import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.graphics.Bitmap;
+import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
 import android.net.Uri;
 import android.os.Build;
@@ -39,6 +40,7 @@ import java.security.KeyStore;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.regex.Pattern;
 import javax.crypto.Cipher;
 import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
@@ -50,7 +52,18 @@ public class MainActivity extends Activity {
     private static final String ORIGIN = "https://" + HOST;
     private static final String KEY_ALIAS = "jianliao-api-key-v1";
     private static final String PREF_THEME = "theme-preference";
+    private static final String PREF_THEME_BG = "theme-bg-color";
+    private static final String PREF_THEME_BG_DARK = "theme-bg-dark";
     private static final String PREF_NOTIF_REQUESTED = "notif-permission-requested";
+    private static final String ARTIFACT_SANDBOX_CSP =
+            "default-src 'unsafe-inline' 'unsafe-eval' data: blob:; "
+                    + "img-src data: blob: https:; "
+                    + "style-src 'unsafe-inline' data: blob:; "
+                    + "script-src 'unsafe-inline' 'unsafe-eval' data: blob:; "
+                    + "connect-src 'none'; "
+                    + "frame-src 'none'; "
+                    + "object-src 'none'";
+    private static final Pattern HEX_COLOR_PATTERN = Pattern.compile("^#[0-9a-fA-F]{6}$");
     private static final int LIGHT_BG = 0xFFFFFFFF;
     private static final int DARK_BG = 0xFF19191B;
     private static final int AUDIO_PERMISSION = 43;
@@ -78,7 +91,8 @@ public class MainActivity extends Activity {
         updater = new AppUpdater(this, state);
         fileBridge = new FileBridgeHelper(this, () -> web, this::dispatchJsEvent);
         audioRecorder = new NativeAudioRecorder(this, event -> dispatchJsEvent("jianliao-recorder", event));
-        applySystemTheme(isDarkForPreference(preferences.getString(PREF_THEME, "system"), getResources().getConfiguration()));
+        boolean initialDark = isDarkForPreference(preferences.getString(PREF_THEME, "system"), getResources().getConfiguration());
+        applySystemTheme(initialDark, savedThemeBgForPolarity(initialDark));
         handleOpenSessionIntent(getIntent());
         initWebView();
     }
@@ -87,8 +101,10 @@ public class MainActivity extends Activity {
         destroyWebView(web);
         trustedPageLoaded = false;
         WebView next = new WebView(this);
-        next.setBackgroundColor(isDarkForPreference(
-                preferences.getString(PREF_THEME, "system"), getResources().getConfiguration()) ? DARK_BG : LIGHT_BG);
+        boolean initialDark = isDarkForPreference(
+                preferences.getString(PREF_THEME, "system"), getResources().getConfiguration());
+        Integer savedBg = savedThemeBgForPolarity(initialDark);
+        next.setBackgroundColor(savedBg != null ? savedBg : (initialDark ? DARK_BG : LIGHT_BG));
         WebSettings settings = next.getSettings();
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
@@ -126,7 +142,11 @@ public class MainActivity extends Activity {
                     Map<String, String> headers = new HashMap<>();
                     headers.put("X-Content-Type-Options", "nosniff");
                     headers.put("Cache-Control", "no-cache");
-                    headers.put("Content-Security-Policy", "frame-src 'self' data: blob:; object-src 'none'");
+                    if ("/artifact-sandbox.html".equals(path)) {
+                        headers.put("Content-Security-Policy", ARTIFACT_SANDBOX_CSP);
+                    } else {
+                        headers.put("Content-Security-Policy", "frame-src 'self' data: blob:; object-src 'none'");
+                    }
                     return new WebResourceResponse(mimeFor(path), "UTF-8", 200, "OK", headers, getAssets().open(path.substring(1)));
                 } catch (IOException error) { return empty(404); }
             }
@@ -220,7 +240,8 @@ public class MainActivity extends Activity {
     @Override public void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
         if (preferences != null) {
-            applySystemTheme(isDarkForPreference(preferences.getString(PREF_THEME, "system"), newConfig));
+            boolean dark = isDarkForPreference(preferences.getString(PREF_THEME, "system"), newConfig);
+            applySystemTheme(dark, savedThemeBgForPolarity(dark));
         }
     }
 
@@ -333,8 +354,18 @@ public class MainActivity extends Activity {
         return (config.uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
     }
 
-    private void applySystemTheme(boolean dark) {
-        int bg = dark ? DARK_BG : LIGHT_BG;
+    private Integer savedThemeBgForPolarity(boolean dark) {
+        if (preferences == null || !preferences.contains(PREF_THEME_BG) || !preferences.contains(PREF_THEME_BG_DARK)) {
+            return null;
+        }
+        if (preferences.getBoolean(PREF_THEME_BG_DARK, !dark) != dark) {
+            return null;
+        }
+        return preferences.getInt(PREF_THEME_BG, dark ? DARK_BG : LIGHT_BG);
+    }
+
+    private void applySystemTheme(boolean dark, Integer customBg) {
+        int bg = customBg != null ? customBg : (dark ? DARK_BG : LIGHT_BG);
         getWindow().setBackgroundDrawable(new ColorDrawable(bg));
         getWindow().setStatusBarColor(bg);
         getWindow().setNavigationBarColor(bg);
@@ -431,7 +462,29 @@ public class MainActivity extends Activity {
             String normalized = "light".equals(preference) || "dark".equals(preference) ? preference : "system";
             preferences.edit().putString(PREF_THEME, normalized).apply();
             runOnUiThread(() -> {
-                if (!isDestroyed()) applySystemTheme(dark);
+                if (!isDestroyed()) applySystemTheme(dark, savedThemeBgForPolarity(dark));
+            });
+        }
+
+        @JavascriptInterface public void syncThemeColor(String preference, boolean dark, String bgHex) {
+            if (!trustedPageLoaded) return;
+            String normalized = "light".equals(preference) || "dark".equals(preference) ? preference : "system";
+            Integer parsedBg = null;
+            if (bgHex != null && HEX_COLOR_PATTERN.matcher(bgHex).matches()) {
+                try {
+                    parsedBg = Color.parseColor(bgHex);
+                } catch (IllegalArgumentException ignored) {
+                    parsedBg = null;
+                }
+            }
+            SharedPreferences.Editor editor = preferences.edit().putString(PREF_THEME, normalized);
+            if (parsedBg != null) {
+                editor.putInt(PREF_THEME_BG, parsedBg).putBoolean(PREF_THEME_BG_DARK, dark);
+            }
+            editor.apply();
+            final Integer customBg = parsedBg;
+            runOnUiThread(() -> {
+                if (!isDestroyed()) applySystemTheme(dark, customBg);
             });
         }
 

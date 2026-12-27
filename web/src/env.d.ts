@@ -21,6 +21,7 @@ interface Window {
     stopNativeRecording?(id: string): void
     cancelNativeRecording?(id: string): void
     syncTheme?(preference: string, dark: boolean): void
+    syncThemeColor?(preference: string, dark: boolean, bgHex: string): void
     setActiveStreams?(count: number, sessionTitle: string): void
     setReadAloudActive?(active: boolean): void
     notifyReplyComplete?(sessionId: string, title: string, preview: string): void

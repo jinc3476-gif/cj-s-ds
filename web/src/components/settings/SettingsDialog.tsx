@@ -18,6 +18,7 @@ import {
   exportHistory,
   importHistory,
 } from '../../services/chat/backup.js'
+import { getThemePreset, useVisualTheme } from '../../app/themePresets.js'
 import { useIsMobile } from '../../app/viewport.js'
 import { useChatStore } from '../../services/chat/store.js'
 import { regionCodes, getRegionName, provinces } from '../../services/location.js'
@@ -51,6 +52,7 @@ import { ApiKeyConfirm, ApiKeyField, useApiKeyEditor } from './ApiKeyField.js'
 import { closeSettings, openSettings, useSettingsDialog } from './settingsDialogState.js'
 import { fontLabels, pageTitles, SettingsHome } from './SettingsHome.js'
 import { StorageCenter } from './StorageCenter.js'
+import { ThemeStudio } from './ThemeStudio.js'
 import styles from './Settings.module.css'
 
 export const SettingsDialog = () => {
@@ -64,6 +66,11 @@ const SettingsContent = () => {
   const section = useSettingsDialog((state) => state.section)
   const homeRef = useRef<HTMLDivElement>(null)
   const previousPage = useRef(section)
+  const themeReturnSectionRef = useRef<'general' | 'personalization'>('general')
+  if (section === 'theme' && previousPage.current !== 'theme') {
+    themeReturnSectionRef.current =
+      previousPage.current === 'personalization' ? 'personalization' : 'general'
+  }
   useLayoutEffect(() => {
     if (section === 'general' && previousPage.current !== 'general') {
       homeRef.current
@@ -90,7 +97,7 @@ const SettingsContent = () => {
             if (section === 'general') {
               closeSettings()
             } else if (section === 'theme') {
-              openSettings('personalization')
+              openSettings(themeReturnSectionRef.current)
             } else {
               openSettings('general')
             }
@@ -103,7 +110,7 @@ const SettingsContent = () => {
         {section === 'general' ? null : (
           <div className={clsx(styles.content, 'quovia-page-enter')} key={section}>
             {section === 'theme' ? (
-              <ThemePlaceholder />
+              <ThemeStudio />
             ) : section === 'personalization' ? (
               <PersonalizationSetting />
             ) : section === 'appearance' ? (
@@ -201,10 +208,13 @@ const replyLanguageOptions: { value: ReplyLanguagePreference; label: Translation
   { value: 'ja', label: 'personalizationLanguageJa' },
 ]
 
-/** 个性化设置：全局自定义指令（称呼/背景/回复风格/语言偏好/附加要求）+ 底部「主题」占位入口 */
+/** 个性化设置：全局自定义指令（称呼/背景/回复风格/语言偏好/附加要求）+ 底部「主题」快捷入口 */
 const PersonalizationSetting = () => {
   const t = useTranslate()
+  const locale = useSettings((state) => state.locale)
   const personalization = useSettings((state) => state.personalization)
+  const presetId = useVisualTheme((state) => state.presetId)
+  const activeThemeName = getThemePreset(presetId).name[locale === 'en-US' ? 'en' : 'zh']
   const hasContent = hasPersonalizationContent(personalization)
   return (
     <div className={styles.personalizationWrap}>
@@ -341,7 +351,7 @@ const PersonalizationSetting = () => {
             </svg>
           </span>
           <span>{t('settingsThemeEntry')}</span>
-          <span className={styles.rowValue}>{t('settingsThemeComingSoon')}</span>
+          <span className={styles.rowValue}>{activeThemeName}</span>
           <span aria-hidden="true" className={styles.chevron}>
             <IconChevronRightOutline14 />
           </span>
@@ -834,43 +844,6 @@ const AppearanceSetting = () => {
         </div>
       </section>
     </div>
-  )
-}
-
-/** 主题配色占位卡片：为后续精选高端主题库留出挂载位 */
-const ThemePlaceholder = () => {
-  const t = useTranslate()
-  return (
-    <section className={styles.themePlaceholder}>
-      <div className={styles.themePlaceholderIcon} aria-hidden="true">
-        <svg
-          width="28"
-          height="28"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.65"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        >
-          <circle cx="13.5" cy="6.5" r="1.1" fill="currentColor" />
-          <circle cx="17.5" cy="10.5" r="1.1" fill="currentColor" />
-          <circle cx="8.5" cy="7.5" r="1.1" fill="currentColor" />
-          <circle cx="6.5" cy="12.5" r="1.1" fill="currentColor" />
-          <path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.93 0 1.5-.75 1.5-1.5 0-.39-.15-.74-.39-1.01-.23-.26-.38-.61-.38-.99 0-.83.67-1.5 1.5-1.5H16c3.31 0 6-2.69 6-6 0-4.96-4.49-9-10-9z" />
-        </svg>
-      </div>
-      <span className={styles.themePlaceholderBadge}>{t('settingsThemeComingSoon')}</span>
-      <h2 className={styles.themePlaceholderTitle}>{t('settingsThemePlaceholderTitle')}</h2>
-      <p className={styles.themePlaceholderDesc}>{t('settingsThemePlaceholderDesc')}</p>
-      <div className={styles.themePlaceholderSwatches} aria-hidden="true">
-        <span className={styles.swatch} style={{ background: 'linear-gradient(135deg, #2c5bea, #6c62e8)' }} />
-        <span className={styles.swatch} style={{ background: 'linear-gradient(135deg, #0f766e, #34d399)' }} />
-        <span className={styles.swatch} style={{ background: 'linear-gradient(135deg, #c2410c, #f59e0b)' }} />
-        <span className={styles.swatch} style={{ background: 'linear-gradient(135deg, #9d174d, #f472b6)' }} />
-        <span className={styles.swatch} style={{ background: 'linear-gradient(135deg, #1e293b, #64748b)' }} />
-      </div>
-    </section>
   )
 }
 
