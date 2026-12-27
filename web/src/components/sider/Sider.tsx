@@ -18,7 +18,11 @@ import {
   NewChatIcon,
 } from '../base/icons.js'
 import { setSiderCollapsed } from '../../services/settings.js'
-import { searchSessionsContent, type ContentSearchHit } from '../../services/chat/db.js'
+import {
+  searchSessionsContent,
+  type ContentSearchHit,
+  type SearchScope,
+} from '../../services/chat/db.js'
 import { groupSessions } from '../../services/chat/sessionGroups.js'
 import {
   jumpToMessage,
@@ -85,6 +89,13 @@ const highlightMatch = (text: string, query: string): ReactNode => {
   return parts.length === 1 ? parts[0] : parts.map((part, i) => <Fragment key={i}>{part}</Fragment>)
 }
 
+const SEARCH_SCOPES: readonly { value: SearchScope; labelKey: 'searchScopeAll' | 'searchScopeBody' | 'searchScopeThinking' | 'searchScopeFiles' }[] = [
+  { value: 'all', labelKey: 'searchScopeAll' },
+  { value: 'body', labelKey: 'searchScopeBody' },
+  { value: 'thinking', labelKey: 'searchScopeThinking' },
+  { value: 'files', labelKey: 'searchScopeFiles' },
+]
+
 /** 展开的侧边栏：名称与收起按钮、开启新对话、搜索栏、按时间分组的会话列表、底部设置；移动端放在抽屉里，收起按钮关闭抽屉 */
 export const Sider = ({ mobile = false }: { mobile?: boolean }) => {
   const t = useTranslate()
@@ -100,6 +111,7 @@ export const Sider = ({ mobile = false }: { mobile?: boolean }) => {
   const [deletePending, setDeletePending] = useState(false)
   const [moving, setMoving] = useState<SessionSummary | null>(null)
   const [query, setQuery] = useState('')
+  const [scope, setScope] = useState<SearchScope>('all')
   const [contentHits, setContentHits] = useState<ContentSearchHit[]>([])
   const [searchingContent, setSearchingContent] = useState(false)
 
@@ -127,7 +139,7 @@ export const Sider = ({ mobile = false }: { mobile?: boolean }) => {
     return matched
   }, [trimmedQuery, sessions, projectById, t])
 
-  // 防抖检索 IndexedDB 历史正文
+  // 防抖检索 IndexedDB 轻量全文搜索索引
   useEffect(() => {
     if (!trimmedQuery) {
       setContentHits([])
@@ -137,7 +149,12 @@ export const Sider = ({ mobile = false }: { mobile?: boolean }) => {
     const signal = { cancelled: false }
     setSearchingContent(true)
     const timer = window.setTimeout(() => {
-      void searchSessionsContent(trimmedQuery, useChatStore.getState().sessionCache, signal)
+      void searchSessionsContent(
+        trimmedQuery,
+        useChatStore.getState().sessionCache,
+        signal,
+        scope
+      )
         .then((hits) => {
           if (!signal.cancelled) {
             setContentHits(hits)
@@ -155,7 +172,7 @@ export const Sider = ({ mobile = false }: { mobile?: boolean }) => {
       signal.cancelled = true
       window.clearTimeout(timer)
     }
-  }, [trimmedQuery, sessions])
+  }, [trimmedQuery, scope, sessions])
 
   const searchResults = useMemo(() => {
     if (!trimmedQuery) {
@@ -169,7 +186,7 @@ export const Sider = ({ mobile = false }: { mobile?: boolean }) => {
       hit?: ContentSearchHit
     }[] = []
     for (const session of sessions) {
-      const metaMatched = metaMatchIds.has(session.id)
+      const metaMatched = scope === 'all' && metaMatchIds.has(session.id)
       const hit = hitBySession.get(session.id)
       if (!metaMatched && !hit) {
         continue
@@ -187,7 +204,7 @@ export const Sider = ({ mobile = false }: { mobile?: boolean }) => {
         Number(Boolean(b.session.pinned)) - Number(Boolean(a.session.pinned)) ||
         b.session.updatedAt - a.session.updatedAt
     )
-  }, [trimmedQuery, sessions, metaMatchIds, contentHits, projectById])
+  }, [trimmedQuery, scope, sessions, metaMatchIds, contentHits, projectById])
 
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout>
@@ -255,12 +272,33 @@ export const Sider = ({ mobile = false }: { mobile?: boolean }) => {
             type="button"
             className={styles.searchClear}
             aria-label={t('searchChatsClear')}
-            onClick={() => setQuery('')}
+            onClick={() => {
+              setQuery('')
+              setScope('all')
+            }}
           >
             <IconCloseFill14 />
           </button>
         ) : null}
       </div>
+      {trimmedQuery ? (
+        <div className={styles.searchScopes} role="group" aria-label={t('searchChats')}>
+          {SEARCH_SCOPES.map((item) => (
+            <button
+              key={item.value}
+              type="button"
+              className={clsx(
+                styles.searchScopePill,
+                scope === item.value && styles.searchScopeActive
+              )}
+              aria-pressed={scope === item.value}
+              onClick={() => setScope(item.value)}
+            >
+              {t(item.labelKey)}
+            </button>
+          ))}
+        </div>
+      ) : null}
       <div className={styles.listWrap}>
         <div className={styles.list}>
           {trimmedQuery ? (
@@ -286,14 +324,34 @@ export const Sider = ({ mobile = false }: { mobile?: boolean }) => {
                       <span className={styles.searchResultTitle}>
                         {highlightMatch(title, trimmedQuery)}
                       </span>
-                      {projectName ? (
-                        <span className={styles.searchResultProject}>
-                          {highlightMatch(projectName, trimmedQuery)}
-                        </span>
-                      ) : null}
+                      <span className={styles.searchResultMeta}>
+                        {projectName ? (
+                          <span className={styles.searchResultProject}>
+                            {highlightMatch(projectName, trimmedQuery)}
+                          </span>
+                        ) : null}
+                        {hit && hit.matchCount > 0 ? (
+                          <span className={styles.searchResultCount}>
+                            {t('searchMatchCount', { count: hit.matchCount })}
+                          </span>
+                        ) : null}
+                      </span>
                     </div>
                     {hit ? (
                       <div className={styles.searchResultSnippet}>
+                        {hit.matchedIn === 'thinking' ? (
+                          <span
+                            className={clsx(styles.searchResultTag, styles.searchResultTagThinking)}
+                          >
+                            {t('searchMatchInThinking')}
+                          </span>
+                        ) : hit.matchedIn === 'files' ? (
+                          <span
+                            className={clsx(styles.searchResultTag, styles.searchResultTagFiles)}
+                          >
+                            {t('searchMatchInFiles')}
+                          </span>
+                        ) : null}
                         {highlightMatch(hit.snippet, trimmedQuery)}
                       </div>
                     ) : null}

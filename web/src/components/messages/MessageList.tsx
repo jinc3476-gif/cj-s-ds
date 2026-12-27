@@ -18,6 +18,7 @@ import { MessageErrorBoundary } from '../base/ErrorBoundary.js'
 import { IconChevronDownOutline14 } from '../base/icons.js'
 import { closeSearchPanel } from '../search/searchPanelState.js'
 import { AssistantMessage } from './AssistantMessage.js'
+import { InChatSearchBar, type InChatSearchLaunch } from './InChatSearchBar.js'
 import { ScrollToBottomContext } from './scrollContext.js'
 import { UserMessage } from './UserMessage.js'
 import styles from './MessageList.module.css'
@@ -44,45 +45,6 @@ const JUMP_BUTTON_THRESHOLD = 120
 /** 显著向上位移阈值：过滤流式排版子像素抖动，避免误断底部跟随 */
 const UNSTICK_UPWARD_DELTA = 8
 const EMPTY_VERSIONS: MessageVersions = { ids: [], index: -1 }
-const SEARCH_HIGHLIGHT_NAME = 'quovia-search-hit'
-
-/** 使用 CSS Custom Highlight API 高亮目标消息内匹配的关键词，不破坏 React DOM 树。 */
-const applyTextHighlight = (root: HTMLElement, query: string): (() => void) => {
-  const needle = query.trim().toLowerCase()
-  const cssWithHighlights = CSS as unknown as {
-    highlights?: Map<string, unknown>
-  }
-  const HighlightCtor = (globalThis as unknown as { Highlight?: new (...ranges: Range[]) => unknown })
-    .Highlight
-  if (!needle || !cssWithHighlights.highlights || !HighlightCtor) {
-    return () => {}
-  }
-  const ranges: Range[] = []
-  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
-  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    const text = node.textContent ?? ''
-    const lower = text.toLowerCase()
-    let from = 0
-    while (from < lower.length && ranges.length < 32) {
-      const idx = lower.indexOf(needle, from)
-      if (idx === -1) {
-        break
-      }
-      const range = document.createRange()
-      range.setStart(node, idx)
-      range.setEnd(node, idx + needle.length)
-      ranges.push(range)
-      from = idx + needle.length
-    }
-  }
-  if (ranges.length === 0) {
-    return () => {}
-  }
-  cssWithHighlights.highlights.set(SEARCH_HIGHLIGHT_NAME, new HighlightCtor(...ranges))
-  return () => {
-    cssWithHighlights.highlights?.delete(SEARCH_HIGHLIGHT_NAME)
-  }
-}
 
 export const MessageList = ({
   session,
@@ -108,6 +70,8 @@ export const MessageList = ({
   const restoreScrollRef = useRef<{ messageId: string; top: number } | null>(null)
   const [showScrollButton, setShowScrollButton] = useState(false)
   const [highlightedId, setHighlightedId] = useState<string | null>(null)
+  const [searchLaunch, setSearchLaunch] = useState<InChatSearchLaunch | null>(null)
+  const [activeSearchMessageId, setActiveSearchMessageId] = useState<string | null>(null)
   const messages = getVisibleMessages(session)
   const [previousVersions, setPreviousVersions] = useState(() =>
     buildMessageVersions(session, new Map())
@@ -193,7 +157,7 @@ export const MessageList = ({
     scrollToBottom()
   }, [session.id, lastMessageId, scrollToBottom, updateScrollButton])
 
-  // 搜索正文跳转：滚动到命中消息并高亮提示。
+  // 搜索正文跳转：滚动到命中消息，若有关键词则自动呼出对话内查找条并预填。
   useEffect(() => {
     if (!jumpTarget || jumpTarget.sessionId !== session.id) {
       return
@@ -212,17 +176,26 @@ export const MessageList = ({
     stickyRef.current = false
     targetEl.scrollIntoView({ behavior: 'smooth', block: 'center' })
     setHighlightedId(jumpTarget.messageId)
-    const clearTextHighlight = applyTextHighlight(targetEl, jumpTarget.query)
+    const trimmedQuery = jumpTarget.query.trim()
+    if (trimmedQuery) {
+      setSearchLaunch({
+        query: trimmedQuery,
+        targetMessageId: jumpTarget.messageId,
+        token: jumpTarget.token,
+      })
+    }
     clearJumpTarget()
     const timer = window.setTimeout(() => {
       setHighlightedId((current) => (current === jumpTarget.messageId ? null : current))
-      clearTextHighlight()
     }, 2800)
     return () => {
       window.clearTimeout(timer)
-      clearTextHighlight()
     }
   }, [jumpTarget, session.id, messages.length])
+
+  const handleSearchScroll = useCallback(() => {
+    stickyRef.current = false
+  }, [])
 
   useEffect(closeSearchPanel, [session.id, lastMessageId])
 
@@ -355,6 +328,15 @@ export const MessageList = ({
   return (
     <ScrollToBottomContext.Provider value={scrollToBottom}>
       <div ref={isMobile ? undefined : scrollRef} className={styles.container}>
+        <InChatSearchBar
+          sessionId={session.id}
+          messages={messages}
+          contentRef={contentRef}
+          scrollRef={scrollRef}
+          launch={searchLaunch}
+          onScrollToMatch={handleSearchScroll}
+          onActiveMessageChange={setActiveSearchMessageId}
+        />
         <div ref={isMobile ? scrollRef : undefined} className={styles.scroll}>
           <div ref={contentRef} className={styles.column}>
             {messages.map((message, index) => {
@@ -362,6 +344,7 @@ export const MessageList = ({
               const keepVisible =
                 isHighlighted ||
                 message.id === jumpMessageId ||
+                message.id === activeSearchMessageId ||
                 (streaming && index === lastIndex) ||
                 index === lastIndex
               return (
