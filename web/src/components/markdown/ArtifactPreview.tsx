@@ -45,6 +45,13 @@ export const ARTIFACT_SANDBOX = 'allow-scripts allow-modals'
 export const ARTIFACT_CSP =
   "default-src 'unsafe-inline' 'unsafe-eval' data: blob:; img-src data: blob: https:; style-src 'unsafe-inline' data: blob:; script-src 'unsafe-inline' 'unsafe-eval' data: blob:; connect-src 'none';"
 
+const ARTIFACT_SANDBOX_SRC = 'artifact-sandbox.html'
+const ARTIFACT_SANDBOX_BOOT_TYPE = 'quovia-sandbox-boot'
+const ARTIFACT_RENDER_TYPE = 'quovia-render-artifact'
+
+const isFileProtocol = (): boolean =>
+  typeof window !== 'undefined' && window.location.protocol === 'file:'
+
 const MIN_ZOOM = 0.5
 const MAX_ZOOM = 3
 const ZOOM_STEP = 0.25
@@ -522,9 +529,38 @@ const ArtifactPreviewModal = ({
   }>({ status: 'loading', svg: '' })
   const [draggingCanvas, setDraggingCanvas] = useState(false)
 
+  const useSrcDocFallback = isFileProtocol()
   const iframeRef = useRef<HTMLIFrameElement>(null)
+  const injectedFrameRef = useRef<HTMLIFrameElement | null>(null)
   const currentTokenRef = useRef(runState.token)
   currentTokenRef.current = runState.token
+
+  const wrappedDoc = useMemo(() => {
+    if (kind === 'mermaid') {
+      return ''
+    }
+    if (kind === 'svg') {
+      return buildSandboxedSvgDoc(artifact.code, runState.token, dark)
+    }
+    return buildSandboxedHtmlDoc(artifact.code, runState.token)
+  }, [artifact.code, dark, kind, runState.token])
+
+  const wrappedDocRef = useRef(wrappedDoc)
+  wrappedDocRef.current = wrappedDoc
+
+  const injectArtifactDoc = useCallback(() => {
+    if (useSrcDocFallback || kind === 'mermaid') {
+      return
+    }
+    const iframe = iframeRef.current
+    const iframeWin = iframe?.contentWindow
+    const html = wrappedDocRef.current
+    if (!iframe || !iframeWin || !html || injectedFrameRef.current === iframe) {
+      return
+    }
+    injectedFrameRef.current = iframe
+    iframeWin.postMessage({ type: ARTIFACT_RENDER_TYPE, html }, '*')
+  }, [kind, useSrcDocFallback])
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const mermaidCanvasRef = useRef<HTMLDivElement>(null)
   const mermaidStageRef = useRef<HTMLDivElement>(null)
@@ -558,7 +594,20 @@ const ArtifactPreviewModal = ({
     applyMermaidTransform({ scale: 1, x: 0, y: 0 })
   }, [applyMermaidTransform])
 
-  useEffect(() => () => clearTimeout(copyTimerRef.current), [])
+  useEffect(
+    () => () => {
+      clearTimeout(copyTimerRef.current)
+      injectedFrameRef.current = null
+    },
+    []
+  )
+
+  useEffect(() => {
+    if (kind === 'svg') {
+      setIframeReady(false)
+      setZoom(1)
+    }
+  }, [dark, kind])
 
   // Android 返回键（LIFO 栈）与桌面 Escape 关闭
   useEffect(() => {
@@ -598,6 +647,10 @@ const ArtifactPreviewModal = ({
         message?: unknown
         scale?: unknown
       }
+      if (data.type === ARTIFACT_SANDBOX_BOOT_TYPE) {
+        injectArtifactDoc()
+        return
+      }
       if (data.token !== currentTokenRef.current) {
         return
       }
@@ -624,7 +677,7 @@ const ArtifactPreviewModal = ({
     }
     window.addEventListener('message', onMessage)
     return () => window.removeEventListener('message', onMessage)
-  }, [kind])
+  }, [injectArtifactDoc, kind])
 
   // Mermaid 高清矢量渲染
   useEffect(() => {
@@ -705,16 +758,6 @@ const ArtifactPreviewModal = ({
       applyMermaidTransform(transformRef.current, false)
     }
   }, [applyMermaidTransform, kind, mermaidState.status])
-
-  const wrappedDoc = useMemo(() => {
-    if (kind === 'mermaid') {
-      return ''
-    }
-    if (kind === 'svg') {
-      return buildSandboxedSvgDoc(artifact.code, runState.token, dark)
-    }
-    return buildSandboxedHtmlDoc(artifact.code, runState.token)
-  }, [artifact.code, dark, kind, runState.token])
 
   const setCanvasZoom = useCallback(
     (nextScale: number, resetPan = false) => {
@@ -1007,6 +1050,10 @@ const ArtifactPreviewModal = ({
     tab === 'preview' && (kind === 'svg' || (kind === 'mermaid' && mermaidState.status === 'ready'))
   const zoomPercent = Math.round(zoom * 100)
   const langBadgeLabel = kind === 'mermaid' ? 'MERMAID' : kind === 'svg' ? 'SVG' : 'HTML'
+  const iframeKey =
+    kind === 'svg'
+      ? `${artifact.openId}-${runState.key}-${dark ? 'dark' : 'light'}`
+      : `${artifact.openId}-${runState.key}`
 
   return createPortal(
     <div
@@ -1207,13 +1254,15 @@ const ArtifactPreviewModal = ({
                 }
               >
                 <iframe
-                  key={`${artifact.openId}-${runState.key}`}
+                  key={iframeKey}
                   ref={iframeRef}
                   className={styles.iframe}
                   title={t('artifactTitle')}
                   sandbox={ARTIFACT_SANDBOX}
                   referrerPolicy="no-referrer"
-                  srcDoc={wrappedDoc}
+                  src={useSrcDocFallback ? undefined : ARTIFACT_SANDBOX_SRC}
+                  srcDoc={useSrcDocFallback ? wrappedDoc : undefined}
+                  onLoad={useSrcDocFallback ? undefined : injectArtifactDoc}
                 />
               </div>
             </div>
