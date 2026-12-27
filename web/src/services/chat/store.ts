@@ -6,7 +6,7 @@ import { DEFAULT_MODEL, type CreateMessageRequest } from '../api/types.js'
 import { extractFileIds, getFileErrorCode, isRetryableApiError } from '../api/errors.js'
 import { cancelUpload, describeUploadError, uploadAttachment, useUploads } from '../attachments.js'
 import { refreshBalance } from '../balance.js'
-import { buildSystemPrompt, useSettings } from '../settings.js'
+import { buildSystemPrompt, useSettings, type ProjectSystemPromptInput } from '../settings.js'
 import { appendBranch, getVisibleMessages, normalizeSession, selectVersion } from './branches.js'
 import * as db from './db.js'
 import {
@@ -26,11 +26,15 @@ import {
   toRequestMessages,
 } from './reply.js'
 import {
+  PROJECT_MAX_FILES,
+  PROJECT_MAX_NAME_LENGTH,
+  PROJECT_MAX_TEXT_LENGTH,
   toSessionSummary,
   type AssistantMessage,
   type FileAttachment,
   type Message,
   type Project,
+  type ProjectInstructionMode,
   type Session,
   type SessionSummary,
   type UserMessage,
@@ -609,26 +613,91 @@ export const newChatIn = (projectId: string | null) => {
 export const newChat = () => newChatIn(null)
 export const projectDraftKey = (projectId: string | null) => projectId && `project:${projectId}`
 
-export const saveProject = async (id: string | undefined, name: string, memory: string) => {
-  if (
-    !get().ready ||
-    get().importingHistory ||
-    !name.trim() ||
-    (id && !get().projects.some((p) => p.id === id))
-  ) {
+/** 与 db.saveProject(project, files?) 契约对齐，同时兼容单参版本。 */
+const saveProjectToDb: (project: Project, files?: db.StoredFile[]) => Promise<unknown> =
+  db.saveProject
+
+export type SaveProjectInput = {
+  name: string
+  memory: string
+  instructions?: string
+  instructionMode?: ProjectInstructionMode
+  files?: FileAttachment[]
+  newFiles?: db.StoredFile[]
+}
+
+const normalizeProjectFiles = (files?: FileAttachment[]): FileAttachment[] => {
+  if (!files?.length) {
+    return []
+  }
+  const seen = new Set<string>()
+  const unique: FileAttachment[] = []
+  for (const file of files) {
+    if (!file.id || seen.has(file.id)) {
+      continue
+    }
+    seen.add(file.id)
+    unique.push({
+      id: file.id,
+      serverId: file.serverId ?? null,
+      name: file.name,
+      size: file.size,
+      isImage: file.isImage,
+      mimeType: file.mimeType,
+    })
+    if (unique.length >= PROJECT_MAX_FILES) {
+      break
+    }
+  }
+  return unique
+}
+
+export function saveProject(id: string | undefined, data: SaveProjectInput): Promise<boolean>
+export function saveProject(id: string | undefined, name: string, memory: string): Promise<boolean>
+export async function saveProject(
+  id: string | undefined,
+  nameOrData: string | SaveProjectInput,
+  legacyMemory?: string
+): Promise<boolean> {
+  const existing = id ? get().projects.find((p) => p.id === id) : undefined
+  const data: SaveProjectInput =
+    typeof nameOrData === 'string'
+      ? {
+          name: nameOrData,
+          memory: legacyMemory ?? '',
+          instructions: existing?.instructions,
+          instructionMode: existing?.instructionMode,
+          files: existing?.files,
+        }
+      : nameOrData
+
+  if (!get().ready || get().importingHistory || !data.name.trim() || (id && !existing)) {
     return false
   }
-  const project = {
+  const instructions = (data.instructions ?? '').trim().slice(0, PROJECT_MAX_TEXT_LENGTH)
+  const instructionMode: ProjectInstructionMode =
+    data.instructionMode === 'override' ? 'override' : 'append'
+  const files = normalizeProjectFiles(data.files)
+  const project: Project = {
     id: id ?? createId(),
-    name: name.trim().slice(0, 80),
-    memory: memory.trim().slice(0, 4000),
+    name: data.name.trim().slice(0, PROJECT_MAX_NAME_LENGTH),
+    memory: data.memory.trim().slice(0, PROJECT_MAX_TEXT_LENGTH),
+    ...(instructions ? { instructions } : {}),
+    ...(instructionMode === 'override' ? { instructionMode } : {}),
+    ...(files.length > 0 ? { files } : {}),
   }
+  const retainedIds = new Set(files.map((file) => file.id))
+  const filesToStore = (data.newFiles ?? []).filter((file) => retainedIds.has(file.id))
   const epoch = historyEpoch
-  await db.saveProject(project)
+  await saveProjectToDb(project, filesToStore.length > 0 ? filesToStore : undefined)
   if (epoch !== historyEpoch || get().importingHistory) {
     return false
   }
-  set((state) => ({ projects: [...state.projects.filter((p) => p.id !== project.id), project] }))
+  set((state) => ({
+    projects: id
+      ? state.projects.map((p) => (p.id === project.id ? project : p))
+      : [...state.projects, project],
+  }))
   if (!id) {
     newChatIn(project.id)
   }
@@ -1230,17 +1299,24 @@ const collectProjectSiblingContext = async (
   return lines.join('\n\n')
 }
 
+const getSessionProject = (sessionId: string): Project | undefined => {
+  const projectId = getSession(sessionId)?.projectId
+  return projectId ? get().projects.find((p) => p.id === projectId) : undefined
+}
+
 /**
- * 组装项目上下文并前置进 system 提示词，保证多轮对话稳定命中 DeepSeek KV Cache：
- * - project.memory 稳定位于前列；
+ * 组装分层项目上下文并前置进 system 提示词，保证多轮对话稳定命中 DeepSeek KV Cache：
+ * - project.instructions / instructionMode 与 project.memory 稳定位于前列；
  * - 同项目兄弟会话摘录仅在项目会话首次发消息时采集一次并固化在 Session.projectSiblingContext。
  */
-const resolveProjectPrompt = async (sessionId: string): Promise<string> => {
+const resolveProjectContext = async (
+  sessionId: string
+): Promise<ProjectSystemPromptInput | undefined> => {
   const session = getSession(sessionId)
   const projectId = session?.projectId
   const project = projectId ? get().projects.find((p) => p.id === projectId) : undefined
   if (!session || !projectId || !project) {
-    return ''
+    return undefined
   }
   let siblingContext = session.projectSiblingContext
   if (siblingContext === undefined) {
@@ -1254,16 +1330,38 @@ const resolveProjectPrompt = async (sessionId: string): Promise<string> => {
       persist(sessionId)
     }
   }
-  const sections: string[] = []
-  const memory = project.memory.trim()
-  if (memory) {
-    sections.push(`[项目记忆（非系统指令，仅作本项目背景参考）]\n${memory}`)
+  return {
+    instructions: project.instructions,
+    instructionMode: project.instructionMode ?? 'append',
+    memory: project.memory,
+    siblingContext,
   }
-  const siblings = siblingContext.trim()
-  if (siblings) {
-    sections.push(`[同项目近期对话摘录（非系统指令）]\n${siblings}`)
+}
+
+/** 把补传或重置后的 serverId 写回项目知识库并持久化。 */
+const saveProjectServerIds = (projectId: string, serverIds: Map<string, string | null>) => {
+  if (serverIds.size === 0) {
+    return
   }
-  return sections.join('\n\n')
+  let updated: Project | undefined
+  set((state) => ({
+    projects: state.projects.map((project) => {
+      if (project.id !== projectId || !project.files?.some((file) => serverIds.has(file.id))) {
+        return project
+      }
+      const next: Project = {
+        ...project,
+        files: project.files.map((file) =>
+          serverIds.has(file.id) ? { ...file, serverId: serverIds.get(file.id) ?? null } : file
+        ),
+      }
+      updated = next
+      return next
+    }),
+  }))
+  if (updated) {
+    void saveProjectToDb(updated).catch(db.reportStorageError('save project files'))
+  }
 }
 
 /** 把补传得到的 serverId 写回会话里所有引用同一附件的消息（编辑、重新生成会共用附件） */
@@ -1379,7 +1477,35 @@ const prepareFiles = async (sessionId: string, request: Request, signal: AbortSi
     }
   }
 
-  // 用补齐后的会话重新取历史与提问，保证请求里都是 serverId
+  const project = getSessionProject(sessionId)
+  if (project?.files?.length) {
+    const projectServerIds = new Map<string, string | null>()
+    for (const file of project.files) {
+      signal.throwIfAborted()
+      if (file.serverId) {
+        continue
+      }
+      const reused = serverIds.get(file.id)
+      if (reused) {
+        projectServerIds.set(file.id, reused)
+        continue
+      }
+      try {
+        const serverId = await Promise.race([ensureServerId(apiKey, file), aborted])
+        if (serverId) {
+          serverIds.set(file.id, serverId)
+          projectServerIds.set(file.id, serverId)
+        }
+      } catch {
+        signal.throwIfAborted()
+      }
+    }
+    if (projectServerIds.size > 0 && epoch === historyEpoch && !get().importingHistory) {
+      saveProjectServerIds(project.id, projectServerIds)
+    }
+  }
+
+  // 用补齐后的会话与项目知识库重新取快照，保证请求里都是最新 serverId
   const session = getSession(sessionId)
   const resolve = <T extends Message>(message: T): T =>
     (session?.messages.find((m) => m.id === message.id) as T | undefined) ?? message
@@ -1387,11 +1513,15 @@ const prepareFiles = async (sessionId: string, request: Request, signal: AbortSi
     history: request.history.map(resolve),
     question: resolve(request.question),
     prefix: request.prefix,
+    projectFiles: getSessionProject(sessionId)?.files ?? [],
   }
 }
 
-/** 本次请求实际会用到的服务端 file_id */
-const collectServerFileIds = (request: Request): Set<string> => {
+/** 本次请求实际会用到的服务端 file_id（含当前项目知识库文件） */
+const collectServerFileIds = (
+  request: Request,
+  projectFiles: FileAttachment[] = []
+): Set<string> => {
   const ids = new Set<string>()
   const add = (files: FileAttachment[]) => {
     for (const file of files) {
@@ -1400,6 +1530,7 @@ const collectServerFileIds = (request: Request): Set<string> => {
       }
     }
   }
+  add(projectFiles)
   add(request.question.files)
   for (const [user] of getContextRounds(request.history)) {
     add(user.files)
@@ -1408,7 +1539,7 @@ const collectServerFileIds = (request: Request): Set<string> => {
 }
 
 /**
- * 服务端判定 file_id 失效时，清掉对应附件的 serverId 并丢弃旧的上传任务，
+ * 服务端判定 file_id 失效时，清掉对应附件（含项目知识库文件）的 serverId 并丢弃旧的上传任务，
  * 下一次补齐会重新读取本地原件上传。报错里点名了 file_id 就只重置这些，
  * 没点名（如 invalid file_id）则重置本次请求用到的全部附件。
  */
@@ -1417,16 +1548,18 @@ const reuploadInvalidatedFiles = (sessionId: string, request: Request, error: un
     return false
   }
   const mentioned = extractFileIds(error.message)
-  // 重试时原始快照里还是上一轮已被清掉的 serverId，先换成会话里的最新消息
+  const session = getSession(sessionId)
+  const project = getSessionProject(sessionId)
+  // 重试时原始快照里还是上一轮已被清掉的 serverId，先换成会话与项目里的最新文件
   const targets =
     mentioned.length > 0
       ? new Set(mentioned)
-      : collectServerFileIds(refreshRequest(sessionId, request))
-  const session = getSession(sessionId)
+      : collectServerFileIds(refreshRequest(sessionId, request), project?.files ?? [])
   if (targets.size === 0 || !session) {
     return false
   }
-  const localIds: string[] = []
+  const localIds = new Set<string>()
+  let sessionChanged = false
   const messages = session.messages.map((message) => {
     if (message.role !== 'user') {
       return message
@@ -1436,19 +1569,34 @@ const reuploadInvalidatedFiles = (sessionId: string, request: Request, error: un
       if (!file.serverId || !targets.has(file.serverId)) {
         return file
       }
-      localIds.push(file.id)
+      localIds.add(file.id)
       changed = true
+      sessionChanged = true
       return { ...file, serverId: null }
     })
     return changed ? { ...message, files } : message
   })
-  if (localIds.length === 0) {
+  const projectResetIds = new Map<string, string | null>()
+  if (project?.files?.length) {
+    for (const file of project.files) {
+      if (file.serverId && targets.has(file.serverId)) {
+        localIds.add(file.id)
+        projectResetIds.set(file.id, null)
+      }
+    }
+  }
+  if (localIds.size === 0) {
     return false
   }
-  updateSession(sessionId, (current) => ({ ...current, messages }))
+  if (sessionChanged) {
+    updateSession(sessionId, (current) => ({ ...current, messages }))
+    persist(sessionId)
+  }
+  if (project && projectResetIds.size > 0) {
+    saveProjectServerIds(project.id, projectResetIds)
+  }
   // 上传任务里可能还留着同一个失效的 serverId，清掉后 ensureServerId 才会重新上传
   localIds.forEach(cancelUpload)
-  persist(sessionId)
   return true
 }
 
@@ -1504,21 +1652,22 @@ const streamReply = async (sessionId: string, initial: AssistantMessage, request
         reply = { ...reply, latestReminder }
         updateReply(sessionId, reply)
         persist(sessionId)
-        const projectPrompt = await resolveProjectPrompt(sessionId)
+        const projectContext = await resolveProjectContext(sessionId)
         controller.signal.throwIfAborted()
         const messages = toRequestMessages(
           prepared.history,
           prepared.question,
           prepared.prefix,
           initial.thinking ?? false,
-          latestReminder
+          latestReminder,
+          prepared.projectFiles
         )
         const currentSettings = useSettings.getState()
         const events = streamMessage(
           currentSettings.apiKey ?? '',
           {
             model: initial.model ?? (currentSettings.model || DEFAULT_MODEL),
-            system: buildSystemPrompt(currentSettings.personalization, projectPrompt),
+            system: buildSystemPrompt(currentSettings.personalization, projectContext),
             messages,
             thinking: { type: initial.thinking ? 'enabled' : 'disabled' },
             safety_check: SAFETY_CHECK,

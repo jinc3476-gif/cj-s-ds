@@ -314,16 +314,34 @@ export const getContextRounds = (history: Message[]): [UserMessage, AssistantMes
   return rounds
 }
 
+const dedupeFileBlocks = (blocks: FileBlockParam[]): FileBlockParam[] => {
+  const seen = new Set<string>()
+  const result: FileBlockParam[] = []
+  for (const block of blocks) {
+    if (seen.has(block.source.file_id)) {
+      continue
+    }
+    seen.add(block.source.file_id)
+    result.push(block)
+  }
+  return result
+}
+
+const isFileBlock = (block: FileBlockParam | TextBlockParam): block is FileBlockParam =>
+  block.type === 'image' || block.type === 'document'
+
 /**
  * 把会话转成请求的 messages：只保留「提问 + 有回答的回复」成对的轮次，最后接上本轮提问。
  * 失败或没有回答的轮次不进上下文。续写时末尾再带上本轮 assistant。
+ * 存在有效项目知识库文件时，稳定挂载到首条 user 消息内容块最前面并按 file_id 去重，保持前缀缓存命中。
  */
 export const toRequestMessages = (
   history: Message[],
   question: UserMessage,
   prefix?: AssistantMessage,
   thinking = prefix?.thinking ?? false,
-  latestReminder?: string
+  latestReminder?: string,
+  projectFiles?: FileAttachment[]
 ): MessageParam[] => {
   const messages: MessageParam[] = []
   let previousReminder: string | undefined
@@ -357,6 +375,46 @@ export const toRequestMessages = (
       messages.push(assistant)
     }
   }
+
+  const projectBlocks = projectFiles?.length ? dedupeFileBlocks(toFileBlocks(projectFiles)) : []
+  if (projectBlocks.length > 0) {
+    const mountedIds = new Set(projectBlocks.map((block) => block.source.file_id))
+    const firstUserIndex = messages.findIndex((message) => message.role === 'user')
+    if (firstUserIndex !== -1) {
+      const firstUser = messages[firstUserIndex]
+      if (firstUser.role === 'user') {
+        const rest: (FileBlockParam | TextBlockParam)[] =
+          typeof firstUser.content === 'string'
+            ? firstUser.content
+              ? [{ type: 'text', text: firstUser.content }]
+              : []
+            : firstUser.content.filter(
+                (block) => !isFileBlock(block) || !mountedIds.has(block.source.file_id)
+              )
+        messages[firstUserIndex] = {
+          role: 'user',
+          content: [...projectBlocks, ...rest],
+        }
+      }
+      for (let i = firstUserIndex + 1; i < messages.length; i += 1) {
+        const message = messages[i]
+        if (message.role !== 'user' || typeof message.content === 'string') {
+          continue
+        }
+        const filtered = message.content.filter(
+          (block) => !isFileBlock(block) || !mountedIds.has(block.source.file_id)
+        )
+        if (filtered.length === 0 || filtered.length === message.content.length) {
+          continue
+        }
+        messages[i] =
+          filtered.length === 1 && filtered[0].type === 'text'
+            ? { role: 'user', content: filtered[0].text }
+            : { role: 'user', content: filtered }
+      }
+    }
+  }
+
   return messages
 }
 

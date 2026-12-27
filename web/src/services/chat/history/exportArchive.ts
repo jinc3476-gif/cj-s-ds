@@ -3,7 +3,7 @@ import * as db from '../db.js'
 import type { Project, Session } from '../types.js'
 import { EXPORT_FORMAT_VERSION, type Manifest, type SessionIndexEntry } from './format.js'
 import { INDEX_PATH, MANIFEST_PATH, imagePath, sessionPath } from './paths.js'
-import { toIndexEntry, toSessionFile } from './toArchive.js'
+import { toIndexEntry, toManifestProject, toSessionFile } from './toArchive.js'
 import { writeArchive } from './zipWriter.js'
 
 const json = (value: unknown) => new Blob([JSON.stringify(value)], { type: 'application/json' })
@@ -19,7 +19,7 @@ export const exportArchive = async (
 ): Promise<Blob> => {
   const manifest: Manifest = {
     export_format_version: EXPORT_FORMAT_VERSION,
-    quovia_projects: projects,
+    quovia_projects: projects.map(toManifestProject),
     ...(personalization ? { quovia_personalization: personalization } : {}),
   }
   const entries = [{ name: MANIFEST_PATH, blob: json(manifest) }]

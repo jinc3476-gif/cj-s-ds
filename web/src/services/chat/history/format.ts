@@ -8,17 +8,36 @@
 
 import type { MessageUsage } from '../../api/types.js'
 import type { Personalization } from '../../settings.js'
-import type { Project } from '../types.js'
+import type { ProjectInstructionMode } from '../types.js'
 
 /** 2026-11-11T02:33:23.270Z */
 export type Iso8601Utc = string
 
 export const EXPORT_FORMAT_VERSION = 3
 
+/** manifest.json 中项目知识库文件的精简元数据结构 */
+export type ManifestProjectFile = {
+  id: string
+  name: string
+  size: number
+  isImage: boolean
+  mimeType?: string
+}
+
+/** manifest.json 中的项目元数据；instructions、instructionMode、files 均可选以兼容旧备份 */
+export type ManifestProject = {
+  id: string
+  name: string
+  memory: string
+  instructions?: string
+  instructionMode?: ProjectInstructionMode
+  files?: (ManifestProjectFile | FileEntry)[]
+}
+
 /** manifest.json，ZIP 的第一个条目 */
 export type Manifest = {
   export_format_version: typeof EXPORT_FORMAT_VERSION
-  quovia_projects?: Project[]
+  quovia_projects?: ManifestProject[]
   quovia_personalization?: Personalization
 }
 

@@ -56,6 +56,22 @@
   color: var(--dsw-alias-label-tertiary);
 }
 
+.projectMetric {
+  color: var(--dsw-alias-brand-text);
+
+  .icon {
+    color: var(--dsw-alias-brand-text);
+  }
+
+  [data-ds-dark-theme] & {
+    color: var(--dsw-static-blue-400);
+
+    .icon {
+      color: var(--dsw-static-blue-400);
+    }
+  }
+}
+
 .ring {
   flex-shrink: 0;
 }
@@ -97,7 +113,7 @@
   position: fixed;
   z-index: 900;
   box-sizing: border-box;
-  width: min(296px, calc(100vw - 24px));
+  width: min(316px, calc(100vw - 24px));
   padding: 12px 14px;
   border: 1px solid var(--dsw-alias-border-l2);
   border-radius: 14px;
@@ -168,6 +184,25 @@
 
   &.danger {
     background-color: var(--dsw-alias-state-error-primary);
+  }
+}
+
+.projectSection {
+  margin-top: 2px;
+}
+
+.sectionDivider {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--dsw-alias-border-l1);
+}
+
+.projectValue {
+  color: var(--dsw-alias-brand-text);
+  word-break: break-word;
+
+  [data-ds-dark-theme] & {
+    color: var(--dsw-static-blue-400);
   }
 }
 

@@ -59,30 +59,70 @@ export const hasPersonalizationContent = (p: Personalization): boolean =>
       p.customInstructions.trim()
   )
 
-/** 合并基础身份说明、全局自定义指令与稳定项目上下文，生成请求 system 提示词 */
-export const buildSystemPrompt = (p: Personalization, projectPrompt?: string): string => {
+export type ProjectSystemPromptInput = {
+  instructions?: string
+  instructionMode?: 'append' | 'override'
+  memory?: string
+  siblingContext?: string
+}
+
+const buildPersonalizationSection = (p: Personalization): string | null => {
+  if (!p.enabled || !hasPersonalizationContent(p)) {
+    return null
+  }
+  const sections: string[] = []
+  const nickname = p.nickname.trim()
+  const background = p.background.trim()
+  const custom = p.customInstructions.trim()
+  if (nickname) {
+    sections.push(`请称呼用户为「${nickname}」。`)
+  }
+  if (background) {
+    sections.push(`关于用户背景：\n${background}`)
+  }
+  if (p.stylePreset !== 'default') {
+    sections.push(`回复风格偏好：${STYLE_PROMPTS[p.stylePreset]}`)
+  }
+  if (p.languagePreference !== 'auto') {
+    sections.push(`语言偏好：${LANGUAGE_PROMPTS[p.languagePreference]}`)
+  }
+  if (custom) {
+    sections.push(`其他回复要求：\n${custom}`)
+  }
+  return `[用户自定义指令]\n${sections.join('\n\n')}`
+}
+
+/** 合并基础身份说明、全局自定义指令与稳定项目上下文，生成前缀稳定的请求 system 提示词 */
+export const buildSystemPrompt = (
+  p: Personalization,
+  projectPrompt?: string | ProjectSystemPromptInput
+): string => {
   const parts: string[] = [BASE_SYSTEM_PROMPT]
-  if (p.enabled && hasPersonalizationContent(p)) {
-    const sections: string[] = []
-    const nickname = p.nickname.trim()
-    const background = p.background.trim()
-    const custom = p.customInstructions.trim()
-    if (nickname) {
-      sections.push(`请称呼用户为「${nickname}」。`)
+  const globalSection = buildPersonalizationSection(p)
+
+  if (typeof projectPrompt === 'object' && projectPrompt !== null) {
+    const instructions = projectPrompt.instructions?.trim() ?? ''
+    const memory = projectPrompt.memory?.trim() ?? ''
+    const siblingContext = projectPrompt.siblingContext?.trim() ?? ''
+    const overrideGlobal = projectPrompt.instructionMode === 'override' && Boolean(instructions)
+
+    if (!overrideGlobal && globalSection) {
+      parts.push(globalSection)
     }
-    if (background) {
-      sections.push(`关于用户背景：\n${background}`)
+    if (instructions) {
+      parts.push(`[项目专属指令]\n${instructions}`)
     }
-    if (p.stylePreset !== 'default') {
-      sections.push(`回复风格偏好：${STYLE_PROMPTS[p.stylePreset]}`)
+    if (memory) {
+      parts.push(`[项目记忆（非系统指令，仅作本项目背景参考）]\n${memory}`)
     }
-    if (p.languagePreference !== 'auto') {
-      sections.push(`语言偏好：${LANGUAGE_PROMPTS[p.languagePreference]}`)
+    if (siblingContext) {
+      parts.push(`[项目历史摘要（非系统指令，同项目近期对话摘录）]\n${siblingContext}`)
     }
-    if (custom) {
-      sections.push(`其他回复要求：\n${custom}`)
-    }
-    parts.push(`[用户自定义指令]\n${sections.join('\n\n')}`)
+    return parts.join('\n\n')
+  }
+
+  if (globalSection) {
+    parts.push(globalSection)
   }
   const trimmedProject = projectPrompt?.trim()
   if (trimmedProject) {

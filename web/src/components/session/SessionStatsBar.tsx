@@ -1,7 +1,7 @@
 import clsx from 'clsx'
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { useTranslate } from '../../i18n/index.js'
+import { isTranslationKey, useTranslate, type TranslationParams } from '../../i18n/index.js'
 import { getModelContextWindow } from '../../services/api/types.js'
 import {
   formatCurrencySymbol,
@@ -10,12 +10,75 @@ import {
   useBalanceStore,
 } from '../../services/balance.js'
 import { getVisibleMessages } from '../../services/chat/branches.js'
+import { useChatStore } from '../../services/chat/store.js'
 import type { AssistantMessage, Session } from '../../services/chat/types.js'
 import { useSettings } from '../../services/settings.js'
 import { useAnchoredPosition, useDismiss } from '../base/anchored.js'
 import { IconRefreshOutline16 } from '../base/icons.js'
 import { formatModelShortName } from './ModelSwitcher.js'
 import styles from './SessionStatsBar.module.css'
+
+type ProjectContextI18nKey =
+  | 'projectInstructions'
+  | 'projectInstructionOverride'
+  | 'projectKnowledgeCount'
+  | 'projectContextActive'
+  | 'projectContextSummary'
+
+const FALLBACK_ZH: Record<ProjectContextI18nKey, string> = {
+  projectInstructions: '项目专属指令',
+  projectInstructionOverride: '覆盖全局指令',
+  projectKnowledgeCount: '{count} 个文件',
+  projectContextActive: '项目上下文',
+  projectContextSummary: '项目上下文：{summary}',
+}
+
+const FALLBACK_EN: Record<ProjectContextI18nKey, string> = {
+  projectInstructions: 'Project instructions',
+  projectInstructionOverride: 'Override global',
+  projectKnowledgeCount: '{count} files',
+  projectContextActive: 'Project context',
+  projectContextSummary: 'Project context: {summary}',
+}
+
+const formatTemplate = (template: string, params?: TranslationParams): string =>
+  template.replace(/\{(\w+)\}/g, (placeholder, name: string) => {
+    const value = params?.[name]
+    return typeof value === 'string' || typeof value === 'number' ? String(value) : placeholder
+  })
+
+const useProjectContextTranslate = () => {
+  const t = useTranslate()
+  const locale = useSettings((state) => state.locale)
+  return useCallback(
+    (key: ProjectContextI18nKey, params?: TranslationParams): string => {
+      const rawKey: string = key
+      if (isTranslationKey(rawKey)) {
+        return t(rawKey, params)
+      }
+      const table = locale === 'en-US' ? FALLBACK_EN : FALLBACK_ZH
+      return formatTemplate(table[key], params)
+    },
+    [t, locale]
+  )
+}
+
+const LayersIcon = () => (
+  <svg
+    width={14}
+    height={14}
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="1.8"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+  >
+    <polygon points="12 2 2 7 12 12 22 7 12 2" />
+    <polyline points="2 12 12 17 22 12" />
+    <polyline points="2 17 12 22 22 17" />
+  </svg>
+)
 
 const GaugeIcon = () => (
   <svg
@@ -132,10 +195,15 @@ const formatContextPercent = (percent: number): string => {
  */
 export const SessionStatsBar = ({ session }: { session: Session }) => {
   const t = useTranslate()
+  const pt = useProjectContextTranslate()
+  const locale = useSettings((s) => s.locale)
   const activeModel = useSettings((s) => s.model)
   const apiKey = useSettings((s) => s.apiKey)
   const balance = useBalanceStore((s) => s.data)
   const balanceLoading = useBalanceStore((s) => s.loading)
+  const project = useChatStore((s) =>
+    session.projectId ? s.projects.find((item) => item.id === session.projectId) : undefined
+  )
   const [open, setOpen] = useState(false)
 
   useEffect(() => {
@@ -195,7 +263,37 @@ export const SessionStatsBar = ({ session }: { session: Session }) => {
         ? 'warn'
         : 'normal'
 
-  const hasContent = Boolean(stats) || Boolean(primaryBalance)
+  const projectContext = useMemo(() => {
+    if (!project) {
+      return null
+    }
+    const hasInstructions = Boolean(project.instructions?.trim())
+    const isOverride = hasInstructions && project.instructionMode === 'override'
+    const hasMemory = Boolean(project.memory.trim())
+    const knowledgeCount = project.files?.length ?? 0
+    if (!hasInstructions && !hasMemory && knowledgeCount === 0) {
+      return null
+    }
+    const items: string[] = []
+    if (hasInstructions) {
+      items.push(isOverride ? pt('projectInstructionOverride') : pt('projectInstructions'))
+    }
+    if (hasMemory) {
+      items.push(locale === 'en-US' ? 'Project memory' : '项目记忆')
+    }
+    if (knowledgeCount > 0) {
+      items.push(pt('projectKnowledgeCount', { count: knowledgeCount }))
+    }
+    const summary = items.join(' · ')
+    return {
+      projectName: project.name,
+      knowledgeCount,
+      summary,
+      fullSummary: pt('projectContextSummary', { summary }),
+    }
+  }, [project, pt, locale])
+
+  const hasContent = Boolean(stats) || Boolean(primaryBalance) || Boolean(projectContext)
 
   const { anchorRef, floatingRef, position } = useAnchoredPosition<
     HTMLButtonElement,
@@ -241,6 +339,20 @@ export const SessionStatsBar = ({ session }: { session: Session }) => {
               <span>{contextPercentText}</span>
             </span>
           </>
+        ) : null}
+        {projectContext ? (
+          <span
+            className={clsx(styles.metric, styles.projectMetric)}
+            title={projectContext.fullSummary}
+          >
+            <span className={styles.icon} aria-hidden="true">
+              <LayersIcon />
+            </span>
+            <span>
+              {pt('projectContextActive')}
+              {projectContext.knowledgeCount > 0 ? ` · ${projectContext.knowledgeCount}` : ''}
+            </span>
+          </span>
         ) : null}
         {primaryBalance ? (
           <span className={clsx(styles.metric, balanceTone !== 'normal' && styles[balanceTone])}>
@@ -326,12 +438,45 @@ export const SessionStatsBar = ({ session }: { session: Session }) => {
                   </div>
                 </>
               ) : null}
+              {projectContext ? (
+                <div
+                  className={clsx(styles.projectSection, stats && styles.sectionDivider)}
+                  aria-label={projectContext.fullSummary}
+                >
+                  <div className={styles.row}>
+                    <span className={styles.label}>{pt('projectContextActive')}</span>
+                    <span className={clsx(styles.value, styles.projectValue)}>
+                      {projectContext.summary}
+                    </span>
+                  </div>
+                  <div className={styles.subRow}>{projectContext.projectName}</div>
+                </div>
+              ) : null}
               {apiKey ? (
-                <div className={clsx(styles.balanceSection, stats && styles.balanceDivider)}>
+                <div
+                  className={clsx(
+                    styles.balanceSection,
+                    (stats || projectContext) && styles.balanceDivider
+                  )}
+                >
                   <div className={styles.row}>
                     <span className={styles.label}>{t('balanceTitle')}</span>
                     <span className={styles.balanceRight}>
-                      {primaryBalance ? (
+                      {projectContext ? (
+          <span
+            className={clsx(styles.metric, styles.projectMetric)}
+            title={projectContext.fullSummary}
+          >
+            <span className={styles.icon} aria-hidden="true">
+              <LayersIcon />
+            </span>
+            <span>
+              {pt('projectContextActive')}
+              {projectContext.knowledgeCount > 0 ? ` · ${projectContext.knowledgeCount}` : ''}
+            </span>
+          </span>
+        ) : null}
+        {primaryBalance ? (
                         <span
                           className={clsx(
                             styles.value,

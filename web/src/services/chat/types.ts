@@ -107,7 +107,23 @@ export type AssistantMessage = MessageBranch & {
 
 export type Message = UserMessage | AssistantMessage
 
-export type Project = { id: string; name: string; memory: string }
+export type ProjectInstructionMode = 'append' | 'override'
+
+export const PROJECT_MAX_NAME_LENGTH = 80
+export const PROJECT_MAX_TEXT_LENGTH = 4000
+export const PROJECT_MAX_FILES = 20
+
+export type Project = {
+  id: string
+  name: string
+  memory: string
+  /** 项目专属系统指令（上限 4000 字） */
+  instructions?: string
+  /** 与全局自定义指令的组合方式：叠加（默认）或覆盖 */
+  instructionMode?: ProjectInstructionMode
+  /** 项目长期知识库文件（上限 20 份），多轮对话中稳定挂载于首条用户消息前部 */
+  files?: FileAttachment[]
+}
 
 export type Session = {
   id: string

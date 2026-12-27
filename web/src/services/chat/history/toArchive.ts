@@ -1,13 +1,23 @@
 import type { ServerToolUseBlock } from '../../api/types.js'
 import { getVisibleMessages, normalizeSession } from '../branches.js'
 import { describeReply } from '../describe.js'
-import type { AssistantMessage, Message, ReplyBlock, Session, UserMessage } from '../types.js'
+import {
+  PROJECT_MAX_FILES,
+  type AssistantMessage,
+  type Message,
+  type Project,
+  type ReplyBlock,
+  type Session,
+  type UserMessage,
+} from '../types.js'
 import { fail } from './errors.js'
 import type {
   ChatMessage,
   ChatMessageStatus,
   FileEntry,
   Fragment,
+  ManifestProject,
+  ManifestProjectFile,
   SessionFile,
   SessionIndexEntry,
 } from './format.js'
@@ -292,3 +302,25 @@ export const toIndexEntry = (file: SessionFile): SessionIndexEntry => ({
   inserted_at: file.inserted_at,
   updated_at: file.updated_at,
 })
+
+/** 导出项目元数据到 manifest.json：保留项目指令、模式与知识库文件元信息，剥离账号级 serverId。 */
+export const toManifestProject = (project: Project): ManifestProject => {
+  const instructions = project.instructions?.trim()
+  const files = project.files?.slice(0, PROJECT_MAX_FILES).map(
+    (file): ManifestProjectFile => ({
+      id: file.id,
+      name: file.name,
+      size: file.size,
+      isImage: file.isImage,
+      ...(file.mimeType ? { mimeType: file.mimeType } : {}),
+    })
+  )
+  return {
+    id: project.id,
+    name: project.name,
+    memory: project.memory,
+    ...(instructions ? { instructions } : {}),
+    ...(project.instructionMode === 'override' ? { instructionMode: 'override' as const } : {}),
+    ...(files && files.length > 0 ? { files } : {}),
+  }
+}

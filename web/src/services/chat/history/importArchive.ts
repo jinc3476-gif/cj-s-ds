@@ -165,8 +165,26 @@ export const importArchive = async (file: File): Promise<ManifestMeta> => {
     fail('backupIncomplete')
   }
   await db.updateStagingFileTypes(stored)
+  const resolvedProjects =
+    stored.size > 0
+      ? projects.map((project) => {
+          if (!project.files?.length) {
+            return project
+          }
+          let changed = false
+          const files = project.files.map((file) => {
+            const detected = stored.get(file.id)
+            if (!file.mimeType && detected) {
+              changed = true
+              return { ...file, mimeType: detected }
+            }
+            return file
+          })
+          return changed ? { ...project, files } : project
+        })
+      : projects
   return {
-    projects,
+    projects: resolvedProjects,
     ...(personalization ? { personalization } : {}),
   }
 }

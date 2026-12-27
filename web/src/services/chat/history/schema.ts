@@ -1,6 +1,12 @@
 import type { MessageUsage } from '../../api/types.js'
 import type { Personalization } from '../../settings.js'
-import type { Project } from '../types.js'
+import {
+  PROJECT_MAX_FILES,
+  PROJECT_MAX_NAME_LENGTH,
+  PROJECT_MAX_TEXT_LENGTH,
+  type FileAttachment,
+  type Project,
+} from '../types.js'
 import { BackupError, fail } from './errors.js'
 import {
   EXPORT_FORMAT_VERSION,
@@ -280,6 +286,49 @@ const sessionId: Read<string> = (value) => {
   return id && !/[/\\]/.test(id) && id !== '.' && id !== '..' ? id : invalid()
 }
 
+const projectInstructionMode = oneOf('append', 'override')
+
+/** 宽容解析项目知识库文件元数据，同时支持精简格式（ManifestProjectFile）与标准 FileEntry。 */
+const projectFile: Read<FileAttachment> = (value) => {
+  const item = record(value)
+  const id = sessionId(item.id)
+  const name =
+    typeof item.name === 'string'
+      ? item.name
+      : typeof item.file_name === 'string'
+        ? item.file_name
+        : invalid()
+  const size =
+    item.size !== undefined
+      ? count(item.size)
+      : item.file_size !== undefined
+        ? count(item.file_size)
+        : invalid()
+  const isImage =
+    typeof item.isImage === 'boolean'
+      ? item.isImage
+      : typeof item.is_image === 'boolean'
+        ? item.is_image
+        : invalid()
+  const mimeType =
+    item.mimeType === undefined || item.mimeType === null
+      ? ''
+      : typeof item.mimeType === 'string'
+        ? item.mimeType
+        : invalid()
+  if (!name.trim()) {
+    return invalid()
+  }
+  return {
+    id,
+    serverId: null,
+    name,
+    size,
+    isImage,
+    mimeType,
+  }
+}
+
 export type ManifestMeta = {
   projects: Project[]
   personalization?: Personalization
@@ -299,14 +348,52 @@ export const checkManifest = (value: unknown): ManifestMeta => {
   const projects =
     raw === undefined
       ? []
-      : list((v) => {
+      : list((v): Project => {
           const item = record(v)
           const name = string(item.name).trim()
           const memory = string(item.memory)
-          if (!name || name.length > 80 || memory.length > 4000) {
+          if (
+            !name ||
+            name.length > PROJECT_MAX_NAME_LENGTH ||
+            memory.length > PROJECT_MAX_TEXT_LENGTH
+          ) {
             return invalid()
           }
-          return { id: sessionId(item.id), name, memory }
+          const instructions =
+            item.instructions === undefined || item.instructions === null
+              ? undefined
+              : string(item.instructions).trim().slice(0, PROJECT_MAX_TEXT_LENGTH)
+          const instructionMode =
+            item.instructionMode === undefined || item.instructionMode === null
+              ? undefined
+              : projectInstructionMode(item.instructionMode)
+          let files: FileAttachment[] | undefined
+          if (item.files !== undefined && item.files !== null) {
+            const parsed = list(projectFile)(item.files)
+            const seenIds = new Set<string>()
+            const deduped: FileAttachment[] = []
+            for (const file of parsed) {
+              if (seenIds.has(file.id)) {
+                continue
+              }
+              seenIds.add(file.id)
+              deduped.push(file)
+              if (deduped.length >= PROJECT_MAX_FILES) {
+                break
+              }
+            }
+            if (deduped.length > 0) {
+              files = deduped
+            }
+          }
+          return {
+            id: sessionId(item.id),
+            name,
+            memory,
+            ...(instructions ? { instructions } : {}),
+            ...(instructionMode === 'override' ? { instructionMode } : {}),
+            ...(files ? { files } : {}),
+          }
         })(raw)
   if (new Set(projects.map((p) => p.id)).size !== projects.length) {
     return invalid()
