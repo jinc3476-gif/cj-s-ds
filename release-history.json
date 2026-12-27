@@ -1,5 +1,22 @@
 [
   {
+    "version": "0.2.0",
+    "zh-CN": [
+      "全新「主题工作坊」上线：内置 8 套通过 WCAG AA 对比度校准的双极（日/夜自适应）高端主题（纯净经典、暖纸书卷、极简曜石、AMOLED 纯黑极夜、Catppuccin、Rosé Pine、Nord Frost、Tokyo Night），支持 Fluent 轻盈毛玻璃与紧凑密度切换，并实时同步 Android 状态栏、导航栏与冷启动底色。",
+      "对话永不中断架构升级：支持横竖屏旋转、深浅主题切换与分屏不重建页面；切后台与锁屏时自动挂载轻量前台保活服务持续生成，完成后推送通知点击直达；新增输入草稿本地持久化、WebView 崩溃自愈与消息级 ErrorBoundary 防白屏。",
+      "对话核心体验与顶栏重塑：流式 Markdown 升级增量块级 60fps 渲染；思考过程正文输出时自动平滑折叠（可在外观中开关）；代码块默认横向滚动不切碎单词并支持换行/折叠/预览；修复触屏历史按钮与附件删除隐身及空框长按粘贴被录音劫持问题；麦克风支持微信式按住上滑取消与实时声波；顶栏精简为三段式并保留版本历史铃铛，新增引用追问与分叉新对话。",
+      "全新媒体与交互画布：点击「+」弹出仿 DeepSeek/Gemini 底部快捷附件面板（免权限相册、拍照识图、文档、剪贴板图片与智能压缩）；新增应用内全屏图片 Lightbox（双指缩放与一键存相册）、代码高亮阅读器、Android 原生零依赖 PDF 翻页查看器，以及安全沙盒隔离的 HTML/SVG/Mermaid 实时 Artifacts 预览与高清导出。",
+      "Agent 级项目工作台、存储清理与极速搜索：项目支持专属系统指令（叠加/覆盖全局）与最多 20 份长期知识库文件，前缀稳定挂载大幅提升 DeepSeek KV Cache 命中率；数据管理新增本机存储透视与 DeepSeek 云端文件一键清理中心、192KB 分片流式导出防大文件 OOM、书本级矢量 PDF 打印导出与无损「合并导入」；IndexedDB 新增轻量全文搜索索引与对话内上下高亮查找条。"
+    ],
+    "en-US": [
+      "New Theme Studio with 8 WCAG AA-calibrated dual-polarity flagship themes (Classic, Warm Paper, Linear Precision, AMOLED True Black, Catppuccin, Rosé Pine, Nord Frost, Tokyo Night), Fluent frosted Acrylic toggle, compact density mode, and exact hex sync for Android system bars and launch background.",
+      "Never-interrupt chat architecture: preserves active streams across screen rotation, theme changes, and split-screen; keeps generation alive in the background with a lightweight foreground service and tap-to-open completion notifications; adds persistent drafts, WebView render-process recovery, and per-message ErrorBoundary protection.",
+      "60fps chat & composer overhaul: incremental block-level streaming Markdown, smart auto-collapsing thinking blocks, horizontal-scroll code blocks with wrap/collapse/preview controls, touch-visible history and attachment controls, restored native long-press paste, slide-up-to-cancel voice recording with live waveform, streamlined bell-preserving header, plus quote-reply and chat forking.",
+      "In-app media viewer & sandboxed Artifacts: quick attachment bottom sheet (permission-free gallery, camera, files, clipboard image & smart compression), fullscreen gesture image Lightbox with one-tap save to gallery, syntax-highlighted code reader, zero-dependency native Android PDF page viewer, and CSP3-isolated HTML/SVG/Mermaid live Artifacts preview with SVG/2x PNG export.",
+      "Agent-grade Project Workspace, Storage Center & indexed search: per-project custom instructions (append/override) and up to 20 knowledge files mounted stably for high DeepSeek KV Cache hit rates; local storage breakdown + DeepSeek cloud files cleanup center, 192KB chunked streaming export, vector PDF print layout, lossless merge import, plus IndexedDB search index and in-chat find bar."
+    ]
+  },
+  {
     "version": "0.1.9",
     "zh-CN": [
       "重构侧边栏「项目与对话」层次排版：新增独立项目分区标题，将「新建项目对话」移至项目名称右侧并改为紧凑的「+ 新对话」胶囊，编辑与删除收纳至「⋯」菜单；项目配备双状态文件夹图标与展开微浮层卡片，项目内对话增加缩进与树形引导线。",

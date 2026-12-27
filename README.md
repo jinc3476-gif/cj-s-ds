@@ -1,25 +1,27 @@
-# cj-s-ds · Quovia Android 预览版 0.1.7
+# cj-s-ds · Quovia Android 预览版 0.2.0
 
-使用个人 DeepSeek API Key 的独立 Android 客户端。以官方开源 chat-demo 0.1.1 为基础，采用 Quovia 名称、彩虹折线图标和简洁白色界面。
+使用个人 DeepSeek API Key 的独立 Android 客户端。以官方开源 chat-demo 0.1.1 为基础，采用 Quovia 名称、彩虹折线图标、8 套双极高端主题与原生级交互体验。
+
+继续开发请先读 [Antigravity 开发交接](ANTIGRAVITY_HANDOFF.md)：包含接手基线、启动命令、源码入口、验证记录和真机待验事项。
 
 ## 安装与使用
 
-1. 从 GitHub Releases 下载 `jianliao-0.1.7-8.apk`，在手机上打开。已安装旧版时直接覆盖安装。0.1.2 及以上版本也可以在 App 内检查更新。
+1. 从 GitHub Releases 下载 `jianliao-0.2.0-11.apk`，在手机上打开。已安装旧版时直接覆盖安装。0.1.2 及以上版本也可以在 App 内检查更新。
 2. 如果系统提示，允许当前文件管理器“安装未知应用”，然后安装。
 3. 首次打开，在设置中输入自己的 DeepSeek API Key，点击“确定”。应用调用官方 /models 接口校验，通过后保存。
-4. 返回聊天页即可输入消息。按住说话，松手后可以修改识别文字再发送。右上角铃铛可查看版本记录，左上角菜单可打开历史会话和设置。
+4. 返回聊天页即可输入消息。按住麦克风说话（上滑取消），松手后可以修改识别文字再发送。右上角铃铛可查看完整版本记录，左上角菜单或右滑内容区可打开历史会话、项目与设置。
 
-支持 Android 8.0 及以上，需要较新的 Android System WebView / Chrome（Chromium 105+）。这是 debug 签名的侧载预览包，适合首轮试用。
+支持 Android 8.0 及以上，需要较新的 Android System WebView / Chrome（Chromium 105+）。这是 debug 签名的侧载预览包，支持从旧版直接覆盖升级。
 
 ## 已实现
 
-- 官方 API 直连、Key 校验、流式生成、深度思考、停止生成。
-- 多轮上下文、历史会话、重命名 / 删除、Markdown、代码、公式。
-- 沿用官方智能搜索、链接阅读、搜索引用、文件上传解析、ASR / TTS 接口。
-- Android 系统文件选择、录音权限请求、历史 ZIP 导入 / 导出。
-- 自有图标与简洁首页、深浅主题、中文与英文。
-- 应用内更新：启动检查、设置页手动检查、更新说明、下载进度、取消/重试、SHA-256 与包名/版本/签名校验、系统确认安装。已接入 GitHub Releases；首次发布和后续步骤见 UPDATES.md。
-- API Key 使用 Android Keystore 的 AES-GCM 密钥加密保存，关闭系统备份与设备迁移；会话保存在应用私有 WebView IndexedDB 中。
+- **核心对话与 60fps 体验**：官方 API 直连、Key 校验、DeepSeek Flash / V4 Pro 模型切换、增量块级 60fps 流式生成、深度思考自动折叠、停止/继续生成、引用追问、分叉新对话、树形多版本分支、Markdown / 代码（不切词折行、换行切换、长代码折叠）/ KaTeX 公式 / Mermaid 图表。
+- **永不中断与原生融合**：横竖屏旋转、切主题与分屏零中断；切后台/锁屏前台服务保活与生成完成通知；草稿本地持久化、渲染进程崩溃自愈与消息级 `ErrorBoundary`；统一 Android 返回键层级栈与双按退出保护；推拉联动侧滑手势与实时状态条（tok/s、缓存命中、上下文环、余额）。
+- **媒体查看与交互式 Artifacts**：仿 DeepSeek/Gemini 底部快捷附件抽屉（免权限相册、拍照、文件、剪贴板图片与智能压缩）；应用内全屏图片 Lightbox（双指缩放、多图滑动、一键存相册）、代码阅读器、Android 原生 `PdfRenderer` 翻页看 PDF；安全沙盒隔离的 HTML/SVG/Mermaid 实时预览与高清导出。
+- **Agent 级项目工作台**：支持项目专属指令（叠加/覆盖全局）、项目记忆与最多 20 份长期知识库文件，分层前缀挂载最大化 DeepSeek KV Cache 命中率。
+- **8 套精选双极高端主题**：纯净经典、暖纸书卷（Claude 风）、极简曜石（Linear 风）、AMOLED 纯黑极夜、Catppuccin、Rosé Pine、Nord Frost、Tokyo Night，支持 Fluent 轻毛玻璃、紧凑密度与 Android 状态栏/导航栏精确 Hex 同色同步。
+- **存储清理、极速搜索与无损备份**：本机 IndexedDB 容量透视与 DeepSeek 云端文件一键清理中心；IndexedDB 全文搜索索引化（支持正文/思考/附件筛选）与对话内 `1 / N` 查找条；192KB 分片流式导出防 OOM、书本级矢量 PDF 导出、无损 ZIP 备份与「合并导入 / 覆盖导入」双模式。
+- **安全与应用内更新**：API Key 使用 Android Keystore `AES-GCM` 加密保存，关闭系统备份与迁移；接入 GitHub Releases 自动检查更新，安装前校验 SHA-256、包名、版本与签名一致性。
 
 API Key 是连接凭据，本应用不创建单独账号。聊天与文件会直接发送给 DeepSeek。Android 版由应用进程直接录音，不调用手机的语音助手；结束录音后通过用户的 Key 提交给 DeepSeek 转写。计费和可用性取决于对应服务。
 
